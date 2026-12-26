@@ -355,6 +355,12 @@ svg {
 .filter-dot[data-store="steam"] { background: #1B6A8A; }
 .filter-dot[data-store="epic"] { background: #2F333A; }
 .filter-dot[data-store="gog"] { background: #8A531C; }
+.filter-dot[data-store="itch"] { background: #D14848; }
+.filter-dot[data-store="ea"] { background: #C62C31; }
+.filter-dot[data-store="ubisoft"] { background: #2A6FC9; }
+.filter-dot[data-store="battlenet"] { background: #1C7FD6; }
+.filter-dot[data-store="xbox"] { background: #1F8B24; }
+.filter-dot[data-store="lutris"] { background: #D97A1F; }
 .filter-dot[data-store="local"] { background: var(--accent); }
 
 .filter-count {
@@ -444,6 +450,12 @@ svg {
 .store-badge[data-store="steam"] { color: #155E7A; border-color: #C5DDE7; background: #F1F8FB; }
 .store-badge[data-store="epic"] { color: #2A2E35; border-color: #D4D8DE; background: #F5F6F8; }
 .store-badge[data-store="gog"] { color: #74410F; border-color: #EBD3B8; background: #FDF6EE; }
+.store-badge[data-store="itch"] { color: #A32222; border-color: #F2C4C4; background: #FDF0F0; }
+.store-badge[data-store="ea"] { color: #9A1B1F; border-color: #F0C6C7; background: #FCEFEF; }
+.store-badge[data-store="ubisoft"] { color: #174D87; border-color: #C3D8F0; background: #EEF4FB; }
+.store-badge[data-store="battlenet"] { color: #0F5A9E; border-color: #BFDBF6; background: #EBF5FE; }
+.store-badge[data-store="xbox"] { color: #1B5E20; border-color: #BFE3BF; background: #EEF8EE; }
+.store-badge[data-store="lutris"] { color: #8A4A0B; border-color: #F0D6B4; background: #FDF4E9; }
 .store-badge[data-store="local"] { color: var(--accent-ink); border-color: var(--accent-line); background: var(--accent-soft); }
 
 .rail-foot {
@@ -1391,6 +1403,12 @@ svg {
 .tile-steam { background: #E8F1F6; color: #155E7A; }
 .tile-epic { background: #ECEEF2; color: #24272D; }
 .tile-gog { background: #FBF0E3; color: #74410F; }
+.tile-itch { background: #FBEAEA; color: #A32222; }
+.tile-ea { background: #FAE9EA; color: #9A1B1F; }
+.tile-ubisoft { background: #E7F0FB; color: #174D87; }
+.tile-battlenet { background: #E4F1FD; color: #0F5A9E; }
+.tile-xbox { background: #E6F5E7; color: #1B5E20; }
+.tile-lutris { background: #FBF0E2; color: #8A4A0B; }
 .tile-local { background: #EAF2FF; color: #1859C4; }
 
 .game-info {
@@ -1730,6 +1748,84 @@ svg {
   color: var(--muted);
   font-size: 11.5px;
   font-variant-numeric: tabular-nums;
+}
+
+.import-preview {
+  padding: 16px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  background: var(--surface-subtle);
+}
+
+.preview-roots {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  margin: 14px 0 0;
+  padding: 12px 0 0;
+  border: 0;
+  border-top: 1px solid var(--line);
+}
+
+.preview-root {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 7px 9px;
+  border: 1px solid var(--line);
+  border-radius: var(--radius-sm);
+  background: var(--surface);
+  color: var(--muted-strong);
+  font-size: 12.5px;
+  cursor: pointer;
+}
+
+.preview-root:hover {
+  border-color: var(--accent-line);
+}
+
+.preview-root input[type="checkbox"] {
+  flex: none;
+  width: 15px;
+  height: 15px;
+  margin: 0;
+  accent-color: var(--accent);
+  cursor: pointer;
+}
+
+.preview-root input[type="checkbox"]:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.preview-root input[type="checkbox"]:disabled {
+  cursor: not-allowed;
+}
+
+.preview-root:has(input:not(:checked)) {
+  background: var(--surface-subtle);
+}
+
+.preview-root:has(input:not(:checked)) .result-source-path,
+.preview-root:has(input:not(:checked)) .result-source-count {
+  opacity: 0.55;
+}
+
+.preview-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  flex-wrap: wrap;
+  gap: 10px 12px;
+  margin-top: 14px;
+}
+
+.preview-actions-note {
+  color: var(--muted);
+  font-size: 11.5px;
+  line-height: 1.45;
 }
 
 .result-warnings {

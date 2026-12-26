@@ -1,0 +1,152 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Existing tag to attach builds to (leave empty to only build artifacts)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  linux:
+    name: Linux build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install WebKitGTK, GTK and zip
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libgtk-3-dev zip
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Package
+        run: bash scripts/package-release.sh
+      - name: Smoke test engine
+        run: |
+          set -euo pipefail
+          ./target/release/ruster --no-window --no-open --port 31337 --data-dir "$RUNNER_TEMP/ruster-data" &
+          PID=$!
+          for _ in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:31337/healthz >/dev/null 2>&1; then break; fi
+            sleep 0.5
+          done
+          curl -fsS http://127.0.0.1:31337/healthz
+          kill "$PID"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux
+          path: |
+            dist/*.tar.gz
+            dist/*.zip
+            dist/SHA256SUMS
+          if-no-files-found: error
+
+  windows:
+    name: Windows build and installer
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - name: Install Inno Setup
+        run: choco install innosetup --no-progress -y
+      - name: Package
+        shell: pwsh
+        env:
+          WINDOWS_CERTIFICATE_BASE64: ${{ secrets.WINDOWS_CERTIFICATE_BASE64 }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
+        run: ./scripts/package-windows.ps1
+      - name: Smoke test engine
+        shell: pwsh
+        run: |
+          $process = Start-Process -FilePath 'target\release\ruster.exe' -ArgumentList '--no-window','--no-open','--port','31337','--data-dir',"$env:RUNNER_TEMP\ruster-data" -PassThru
+          $reply = $null
+          for ($i = 0; $i -lt 40; $i++) {
+            try {
+              $reply = Invoke-RestMethod -Uri 'http://127.0.0.1:31337/healthz' -TimeoutSec 2
+              if ($reply.ok) { break }
+            } catch {
+              Start-Sleep -Milliseconds 500
+            }
+          }
+          Stop-Process -Id $process.Id -Force -ErrorAction SilentlyContinue
+          if (-not $reply -or -not $reply.ok) { throw 'ruster did not answer /healthz' }
+          "healthz ok: $($reply.version)"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows
+          path: |
+            dist/*windows*.zip
+            dist/*windows*-setup.exe
+            dist/SHA256SUMS-windows.txt
+          if-no-files-found: error
+
+  macos:
+    name: macOS universal build
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+      - name: Package (universal app, dmg, tar.gz)
+        env:
+          MACOS_CERTIFICATE_P12: ${{ secrets.MACOS_CERTIFICATE_P12 }}
+          MACOS_CERTIFICATE_PASSWORD: ${{ secrets.MACOS_CERTIFICATE_PASSWORD }}
+          MACOS_KEYCHAIN_PASSWORD: ${{ secrets.MACOS_KEYCHAIN_PASSWORD }}
+          MACOS_NOTARY_APPLE_ID: ${{ secrets.MACOS_NOTARY_APPLE_ID }}
+          MACOS_NOTARY_PASSWORD: ${{ secrets.MACOS_NOTARY_PASSWORD }}
+          MACOS_NOTARY_TEAM_ID: ${{ secrets.MACOS_NOTARY_TEAM_ID }}
+        run: bash scripts/package-macos.sh --universal
+      - name: Smoke test engine
+        run: |
+          set -euo pipefail
+          RUSTER_BIN="$(ls target/aarch64-apple-darwin/release/ruster)"
+          "$RUSTER_BIN" --no-window --no-open --port 31337 --data-dir "$RUNNER_TEMP/ruster-data" &
+          PID=$!
+          for _ in $(seq 1 40); do
+            if curl -fsS http://127.0.0.1:31337/healthz >/dev/null 2>&1; then break; fi
+            sleep 0.5
+          done
+          curl -fsS http://127.0.0.1:31337/healthz
+          kill "$PID"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos
+          path: |
+            dist/*macos*.tar.gz
+            dist/*macos*.dmg
+            dist/SHA256SUMS-macos.txt
+          if-no-files-found: error
+
+  publish:
+    name: Attach builds to the release
+    needs: [linux, windows, macos]
+    if: github.ref_type == 'tag' || inputs.tag != ''
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+      - name: Create or update the GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG_INPUT: ${{ inputs.tag }}
+        run: |
+          set -euo pipefail
+          if [ "${GITHUB_REF_TYPE}" = "tag" ]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            TAG="${TAG_INPUT}"
+          fi
+          ls -la artifacts
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" artifacts/* --clobber
+          else
+            gh release create "$TAG" artifacts/* --title "Ruster ${TAG#v}" --generate-notes
+          fi

@@ -5,6 +5,12 @@
     steam: 'Steam',
     epic: 'Epic Games',
     gog: 'GOG',
+    itch: 'itch.io',
+    ea: 'EA App',
+    ubisoft: 'Ubisoft Connect',
+    battlenet: 'Battle.net',
+    xbox: 'Xbox',
+    lutris: 'Lutris',
     local: 'Local',
   });
 
@@ -13,8 +19,16 @@
     { id: 'steam', label: 'Steam' },
     { id: 'epic', label: 'Epic Games' },
     { id: 'gog', label: 'GOG' },
+    { id: 'itch', label: 'itch.io' },
+    { id: 'ea', label: 'EA App' },
+    { id: 'ubisoft', label: 'Ubisoft Connect' },
+    { id: 'battlenet', label: 'Battle.net' },
+    { id: 'xbox', label: 'Xbox' },
+    { id: 'lutris', label: 'Lutris' },
     { id: 'local', label: 'Local' },
   ]);
+
+  const LAUNCHER_NAMES = 'Steam, Epic Games, GOG, itch.io, EA App, Ubisoft Connect, Battle.net, Xbox and Lutris';
 
   const STATS_INTERVAL = 5000;
   const TOAST_MS = 5200;
@@ -72,6 +86,8 @@
       status: 'idle',
       mode: 'scan',
       result: null,
+      preview: null,
+      selected: null,
       error: null,
       folderError: '',
       adding: false,
@@ -439,10 +455,11 @@
   }
 
   function storeCounts() {
-    const counts = { all: state.games.length, steam: 0, epic: 0, gog: 0, local: 0 };
+    const counts = { all: state.games.length };
+    for (const filter of FILTERS) counts[filter.id] = 0;
     for (const game of state.games) {
       const key = storeKey(game.store);
-      counts[key] += 1;
+      counts[key] = (counts[key] || 0) + 1;
     }
     return counts;
   }
@@ -460,7 +477,9 @@
 
   function renderFilters() {
     const counts = storeCounts();
-    const html = FILTERS.map((filter) => filterButtonHtml(filter, counts[filter.id] ?? 0)).join('');
+    if (state.filter !== 'all' && !(counts[state.filter] > 0)) state.filter = 'all';
+    const visible = FILTERS.filter((filter) => filter.id === 'all' || (counts[filter.id] || 0) > 0);
+    const html = visible.map((filter) => filterButtonHtml(filter, counts[filter.id] ?? 0)).join('');
     if (els.filterRail) els.filterRail.innerHTML = html;
     if (els.filterMobile) els.filterMobile.innerHTML = html;
   }
@@ -610,12 +629,12 @@
     if (state.importedAt === null || state.importedAt === undefined) {
       return {
         title: 'Your library is ready for its first import.',
-        copy: 'Press Import libraries and Ruster will look through the usual Steam, Epic Games and GOG folders on this computer. No account, no sign-in, no downloads.',
+        copy: `Press Import libraries and Ruster will look through the usual ${LAUNCHER_NAMES} folders on this computer. No account, no sign-in, no downloads.`,
       };
     }
     return {
       title: 'No games found in the usual places yet.',
-      copy: 'Ruster checked Steam, Epic Games, GOG and the folders you added. Add a game folder to index it here, or import again after installing something.',
+      copy: `Ruster checked ${LAUNCHER_NAMES} and the folders you added. Add a game folder to index it here, or import again after installing something.`,
     };
   }
 
@@ -672,7 +691,84 @@
   }
 
   function importBusy() {
-    return state.import.status === 'loading' || state.import.adding || state.import.restoring || state.import.scanning;
+    return (
+      state.import.status === 'loading' ||
+      state.import.status === 'preview-loading' ||
+      state.import.adding ||
+      state.import.restoring ||
+      state.import.scanning
+    );
+  }
+
+  function previewRootsHtml() {
+    const imp = state.import;
+    const preview = imp.preview || { total: 0, roots: [], warnings: [] };
+    const roots = Array.isArray(preview.roots) ? preview.roots : [];
+    const total = Number(preview.total) || 0;
+    const warnings = Array.isArray(preview.warnings) ? preview.warnings : [];
+    const warnHtml = warnings.length ? warningsDetailsHtml(warnings) : '';
+    if (!roots.length || total === 0) {
+      return (
+        `<div class="import-empty">` +
+        `<div class="import-summary-head">` +
+        `<span class="result-icon result-icon-empty" aria-hidden="true">${icon('i-search')}</span>` +
+        `<div><h3 id="import-result-title" tabindex="-1">No installed games found</h3>` +
+        `<p>Ruster checked the usual ${escapeHtml(LAUNCHER_NAMES)} locations and any folders you've added. Use Add a folder below to point it at a library.</p></div>` +
+        `</div>${warnHtml}` +
+        `</div>`
+      );
+    }
+    const selected = imp.selected instanceof Set ? imp.selected : new Set(roots.map((_, index) => index));
+    let chosen = 0;
+    let rows = '';
+    roots.forEach((root, index) => {
+      const store = storeKey(root.store);
+      const count = Number(root.game_count) || 0;
+      const checked = selected.has(index);
+      if (checked) chosen += count;
+      rows +=
+        `<label class="preview-root" title="${escapeHtml(root.path || '')}">` +
+        `<input type="checkbox" data-preview-root="${index}"${checked ? ' checked' : ''}>` +
+        `<span class="store-badge" data-store="${store}">${escapeHtml(storeLabel(store))}</span>` +
+        `<span class="result-source-path">${escapeHtml(root.path || '')}</span>` +
+        `<span class="result-source-count">${escapeHtml(plural(count, 'game', 'games'))}</span>` +
+        `</label>`;
+    });
+    return (
+      `<div class="import-preview">` +
+      `<div class="import-summary-head">` +
+      `<span class="result-icon result-icon-empty" aria-hidden="true">${icon('i-search')}</span>` +
+      `<div><h3 id="import-result-title" tabindex="-1">${escapeHtml(plural(total, 'game', 'games'))} found in ${escapeHtml(plural(roots.length, 'library', 'libraries'))}</h3>` +
+      `<p>Nothing is imported yet. Untick any library you want Ruster to leave out, then import the rest.</p></div>` +
+      `</div>` +
+      `<fieldset class="preview-roots"><legend class="sr-only">Libraries to import</legend>${rows}</fieldset>` +
+      `<div class="preview-actions">` +
+      `<span class="preview-actions-note" id="preview-selection-note">${chosen} of ${total} selected</span>` +
+      `<button type="button" class="button button-primary" id="import-confirm-button" data-action="confirm-import"${chosen === 0 ? ' disabled' : ''}>` +
+      `${icon('i-import', 'icon-small')}<span id="import-confirm-label">${escapeHtml(chosen === 0 ? 'Choose a library' : `Import ${plural(chosen, 'game', 'games')}`)}</span>` +
+      `</button>` +
+      `</div>` +
+      `</div>${warnHtml}`
+    );
+  }
+
+  function updatePreviewSelection() {
+    const imp = state.import;
+    const preview = imp.preview;
+    if (!preview || !Array.isArray(preview.roots) || !(imp.selected instanceof Set)) return;
+    let total = 0;
+    let chosen = 0;
+    preview.roots.forEach((root, index) => {
+      const count = Number(root.game_count) || 0;
+      total += count;
+      if (imp.selected.has(index)) chosen += count;
+    });
+    const note = document.getElementById('preview-selection-note');
+    if (note) note.textContent = `${chosen} of ${total} selected`;
+    const button = document.getElementById('import-confirm-button');
+    const label = document.getElementById('import-confirm-label');
+    if (button) button.disabled = chosen === 0;
+    if (label) label.textContent = chosen === 0 ? 'Choose a library' : `Import ${plural(chosen, 'game', 'games')}`;
   }
 
   function sourceRowHtml(root) {
@@ -707,15 +803,19 @@
 
   function importResultHtml() {
     const imp = state.import;
-    if (imp.status === 'loading') {
+    if (imp.status === 'loading' || imp.status === 'preview-loading') {
       const restoring = imp.mode === 'restore';
+      const previewing = imp.status === 'preview-loading';
       return (
         `<div class="import-loading" role="status">` +
         `<span class="spinner spinner-lg" aria-hidden="true"></span>` +
-        `<div><h3 id="import-result-title" tabindex="-1">${restoring ? 'Restoring hidden games…' : 'Looking through your libraries…'}</h3>` +
-        `<p>${restoring ? 'Reading the folders you already added so hidden entries come back into the index.' : 'Checking Steam, Epic Games, GOG and your added folders. This usually takes a moment.'}</p></div>` +
+        `<div><h3 id="import-result-title" tabindex="-1">${restoring ? 'Restoring hidden games…' : previewing ? 'Looking for installed games…' : 'Looking through your libraries…'}</h3>` +
+        `<p>${restoring ? 'Reading the folders you already added so hidden entries come back into the index.' : `Checking ${escapeHtml(LAUNCHER_NAMES)} and your added folders. This usually takes a moment.`}</p></div>` +
         `</div>`
       );
+    }
+    if (imp.status === 'preview') {
+      return previewRootsHtml();
     }
     if (imp.status === 'error') {
       return (
@@ -732,7 +832,7 @@
         `<div class="import-intro">` +
         `<span class="result-icon result-icon-empty" aria-hidden="true">${icon('i-search')}</span>` +
         `<div><h3 id="import-result-title" tabindex="-1">Ready when you are.</h3>` +
-        `<p>Scan to pull in installed games from Steam, Epic Games, GOG and folders you already added. Or paste a game folder below.</p>` +
+        `<p>Scan to pull in installed games from ${escapeHtml(LAUNCHER_NAMES)} and folders you already added. You'll review what was found before anything is imported. Or paste a game folder below.</p>` +
         `<button type="button" class="button button-secondary button-compact" data-action="scan-now">${icon('i-import', 'icon-small')}<span>Scan now</span></button></div>` +
         `</div>`
       );
@@ -765,7 +865,7 @@
         `<div class="import-summary-head">` +
         `<span class="result-icon result-icon-empty" aria-hidden="true">${icon('i-search')}</span>` +
         `<div><h3 id="import-result-title" tabindex="-1">No installed games found</h3>` +
-        `<p>${escapeHtml(prefix)}Ruster checked the usual Steam, Epic Games and GOG locations and any folders you've added. Use Add a folder below to point it at a library.</p></div>` +
+        `<p>${escapeHtml(prefix)}Ruster checked the usual ${escapeHtml(LAUNCHER_NAMES)} locations and any folders you've added. Use Add a folder below to point it at a library.</p></div>` +
         `</div>${warnHtml}${hiddenHtml}` +
         `</div>`
       );
@@ -810,8 +910,10 @@
     importTrigger = document.activeElement instanceof HTMLElement ? document.activeElement : null;
     state.import = {
       status: 'idle',
-      mode: autoScan ? 'scan' : 'idle',
+      mode: autoScan ? 'preview' : 'idle',
       result: null,
+      preview: null,
+      selected: null,
       error: null,
       folderError: '',
       adding: false,
@@ -821,7 +923,7 @@
     renderImportDialog();
     els.importDialog.showModal();
     if (autoScan) {
-      runImport({ mode: 'scan' });
+      runPreview();
     } else if (focusFolder) {
       els.folderInput.focus();
     }
@@ -831,7 +933,39 @@
     if (els.importDialog.open) els.importDialog.close();
   }
 
-  async function runImport({ mode = 'scan', restoreHidden = false } = {}) {
+  async function runPreview() {
+    if (state.import.adding || state.import.restoring || state.import.scanning) return;
+    state.import.scanning = true;
+    state.import.status = 'preview-loading';
+    state.import.mode = 'preview';
+    state.import.preview = null;
+    state.import.selected = null;
+    state.import.result = null;
+    state.import.error = null;
+    state.import.folderError = '';
+    renderImportDialog();
+    try {
+      const data = await api('/api/preview');
+      const roots = Array.isArray(data.roots) ? data.roots : [];
+      state.import.preview = {
+        total: Number(data.total) || 0,
+        roots,
+        warnings: Array.isArray(data.warnings) ? data.warnings : [],
+      };
+      state.import.selected = new Set(roots.map((_, index) => index));
+      state.import.status = 'preview';
+      state.import.error = null;
+    } catch (err) {
+      state.import.status = 'error';
+      state.import.error = err.message || 'The scan could not finish. Try again in a moment.';
+    } finally {
+      state.import.scanning = false;
+      renderImportDialog();
+      if (state.import.status === 'preview') focusImportResult();
+    }
+  }
+
+  async function runImport({ mode = 'scan', restoreHidden = false, selectedRoots = null } = {}) {
     if (state.import.adding || state.import.restoring || state.import.scanning) return;
     state.import.scanning = true;
     state.import.status = 'loading';
@@ -842,6 +976,13 @@
     renderImportDialog();
     try {
       const body = restoreHidden ? { restore_hidden: true } : {};
+      if (!restoreHidden && Array.isArray(selectedRoots)) {
+        const roots = (state.import.preview && state.import.preview.roots) || [];
+        const chosen = selectedRoots
+          .filter((index) => roots[index])
+          .map((index) => ({ store: roots[index].store, path: roots[index].path }));
+        if (chosen.length && chosen.length < roots.length) body.selected_roots = chosen;
+      }
       const data = await api('/api/import', { method: 'POST', body });
       applyImportData(data);
       state.import.status = 'done';
@@ -1246,6 +1387,8 @@
           state.import.status = 'idle';
           state.import.mode = 'scan';
           state.import.result = null;
+          state.import.preview = null;
+          state.import.selected = null;
           state.import.error = null;
         }
         if (importTrigger && document.contains(importTrigger)) importTrigger.focus();
@@ -1259,13 +1402,30 @@
         const button = event.target.closest('[data-action]');
         if (!button) return;
         const action = button.dataset.action;
-        if (action === 'scan-now') runImport({ mode: 'scan' });
-        else if (action === 'retry') {
-          const restore = state.import.mode === 'restore';
-          runImport({ mode: restore ? 'restore' : 'scan', restoreHidden: restore });
+        if (action === 'scan-now') runPreview();
+        else if (action === 'confirm-import') {
+          const selected = state.import.selected instanceof Set ? Array.from(state.import.selected) : null;
+          if (!selected || selected.length === 0) return;
+          runImport({ mode: 'scan', selectedRoots: selected });
+        } else if (action === 'retry') {
+          if (state.import.mode === 'preview') {
+            runPreview();
+          } else {
+            const restore = state.import.mode === 'restore';
+            runImport({ mode: restore ? 'restore' : 'scan', restoreHidden: restore });
+          }
         } else if (action === 'restore-hidden') {
           runImport({ mode: 'restore', restoreHidden: true });
         }
+      });
+      els.importResult.addEventListener('change', (event) => {
+        const box = event.target.closest('[data-preview-root]');
+        if (!box || !(state.import.selected instanceof Set)) return;
+        const index = Number(box.dataset.previewRoot);
+        if (!Number.isInteger(index)) return;
+        if (box.checked) state.import.selected.add(index);
+        else state.import.selected.delete(index);
+        updatePreviewSelection();
       });
     }
     if (els.folderForm) {

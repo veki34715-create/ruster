@@ -1,5 +1,6 @@
 pub mod executable;
 pub mod folders;
+pub mod launchers;
 pub mod steam;
 pub mod stores;
 pub mod vdf;
@@ -19,9 +20,16 @@ pub struct ScanEnv {
     pub local_appdata: Option<PathBuf>,
     pub program_data: Option<PathBuf>,
     pub program_files_x86: Option<PathBuf>,
+    pub program_files: Option<PathBuf>,
     pub steam_roots: Vec<PathBuf>,
     pub heroic_config_dirs: Vec<PathBuf>,
     pub epic_manifest_dirs: Vec<PathBuf>,
+    pub itch_roots: Vec<PathBuf>,
+    pub ea_roots: Vec<PathBuf>,
+    pub ubisoft_roots: Vec<PathBuf>,
+    pub battlenet_roots: Vec<PathBuf>,
+    pub xbox_roots: Vec<PathBuf>,
+    pub lutris_config_dirs: Vec<PathBuf>,
 }
 
 impl ScanEnv {
@@ -41,9 +49,16 @@ impl ScanEnv {
             local_appdata: env_path("LOCALAPPDATA"),
             program_data: env_path("PROGRAMDATA"),
             program_files_x86: env_path("ProgramFiles(x86)").or_else(|| env_path("PROGRAMFILES(X86)")),
+            program_files: env_path("ProgramFiles").or_else(|| env_path("PROGRAMFILES")),
             steam_roots,
             heroic_config_dirs: Vec::new(),
             epic_manifest_dirs: Vec::new(),
+            itch_roots: env_paths("ITCH_APPS_DIR"),
+            ea_roots: env_paths("EA_GAMES_DIR"),
+            ubisoft_roots: env_paths("UBISOFT_GAMES_DIR"),
+            battlenet_roots: env_paths("BATTLENET_DIR"),
+            xbox_roots: env_paths("XBOX_GAMES_DIR"),
+            lutris_config_dirs: env_paths("LUTRIS_GAMES_DIR"),
         }
     }
 
@@ -61,6 +76,13 @@ fn env_path(name: &str) -> Option<PathBuf> {
     std::env::var_os(name)
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
+}
+
+fn env_paths(name: &str) -> Vec<PathBuf> {
+    std::env::var_os(name)
+        .filter(|value| !value.is_empty())
+        .map(|value| std::env::split_paths(&value).collect())
+        .unwrap_or_default()
 }
 
 #[derive(Clone, Debug, Default)]
@@ -83,6 +105,12 @@ pub fn import_library(config: &crate::model::Config, env: &ScanEnv) -> Library {
         steam::scan(env),
         stores::scan_epic(env),
         stores::scan_heroic(env),
+        launchers::scan_itch(env),
+        launchers::scan_ea(env),
+        launchers::scan_ubisoft(env),
+        launchers::scan_battlenet(env),
+        launchers::scan_xbox(env),
+        launchers::scan_lutris(env),
     ];
 
     for (index, root) in config.custom_roots.iter().enumerate() {

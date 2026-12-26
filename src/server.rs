@@ -1,5 +1,5 @@
 use crate::launcher::{LaunchEnv, Launcher};
-use crate::model::{Config, Game, LibraryRoot};
+use crate::model::{Config, Game, LibraryRoot, Store};
 use crate::runtime;
 use crate::scan::{self, ScanEnv};
 use crate::store::AppState;
@@ -169,6 +169,7 @@ fn route_get(path: &str, state: &Arc<Mutex<CoreState>>) -> Response {
         "/healthz" => json_response(200, &json!({ "ok": true, "version": crate::VERSION })),
         "/api/state" => state_response(state),
         "/api/stats" => stats_response(state),
+        "/api/preview" => preview_response(state),
         "/" | "/index.html" => Response::asset(200, "text/html; charset=utf-8", INDEX_HTML.as_bytes(), true),
         "/styles.css" => Response::asset(200, "text/css; charset=utf-8", STYLES_CSS.as_bytes(), false),
         "/app.js" => Response::asset(200, "text/javascript; charset=utf-8", APP_JS.as_bytes(), false),
@@ -198,23 +199,30 @@ fn lock_state(state: &Arc<Mutex<CoreState>>) -> std::sync::MutexGuard<'_, CoreSt
     }
 }
 
+fn root_owner(games: &[Game], roots: &[LibraryRoot]) -> Vec<Option<usize>> {
+    games
+        .iter()
+        .map(|game| {
+            let install = Path::new(&game.install_dir);
+            let mut best: Option<(usize, usize)> = None;
+            for (index, root) in roots.iter().enumerate() {
+                if root.store != game.store || !install.starts_with(&root.path) {
+                    continue;
+                }
+                let depth = root.path.as_os_str().len();
+                if best.map_or(true, |(_, best_depth)| depth > best_depth) {
+                    best = Some((index, depth));
+                }
+            }
+            best.map(|(index, _)| index)
+        })
+        .collect()
+}
+
 fn visible_roots(games: &[Game], roots: &[LibraryRoot]) -> Vec<LibraryRoot> {
     let mut counts = vec![0usize; roots.len()];
-    for game in games {
-        let install = Path::new(&game.install_dir);
-        let mut best: Option<(usize, usize)> = None;
-        for (index, root) in roots.iter().enumerate() {
-            if root.store != game.store || !install.starts_with(&root.path) {
-                continue;
-            }
-            let depth = root.path.as_os_str().len();
-            if best.map_or(true, |(_, best_depth)| depth > best_depth) {
-                best = Some((index, depth));
-            }
-        }
-        if let Some((index, _)) = best {
-            counts[index] += 1;
-        }
+    for owner in root_owner(games, roots).into_iter().flatten() {
+        counts[owner] += 1;
     }
     roots
         .iter()
@@ -225,6 +233,50 @@ fn visible_roots(games: &[Game], roots: &[LibraryRoot]) -> Vec<LibraryRoot> {
             ..root.clone()
         })
         .collect()
+}
+
+fn restrict_library_to_roots(library: &mut crate::model::Library, selected: &[(Store, String)]) {
+    let owners = root_owner(&library.games, &library.roots);
+    let keep: Vec<bool> = library
+        .roots
+        .iter()
+        .map(|root| {
+            let path = root.path.to_string_lossy();
+            selected
+                .iter()
+                .any(|(store, chosen)| *store == root.store && *chosen == path)
+        })
+        .collect();
+    let mut games = Vec::with_capacity(library.games.len());
+    for (game, owner) in library.games.drain(..).zip(owners) {
+        if owner.map_or(false, |index| keep[index]) {
+            games.push(game);
+        }
+    }
+    library.games = games;
+    let roots = std::mem::take(&mut library.roots);
+    library.roots = roots
+        .into_iter()
+        .enumerate()
+        .filter(|(index, _)| keep[*index])
+        .map(|(_, root)| root)
+        .collect();
+}
+
+fn preview_response(state: &Arc<Mutex<CoreState>>) -> Response {
+    let (config, scan_env) = {
+        let core = lock_state(state);
+        (core.app.config().clone(), core.scan_env.clone())
+    };
+    let library = scan::import_library(&config, &scan_env);
+    let roots = visible_roots(&library.games, &library.roots);
+    let body = json!({
+        "ok": true,
+        "total": library.games.len(),
+        "roots": roots,
+        "warnings": library.warnings,
+    });
+    json_response(200, &body)
 }
 
 fn state_response(state: &Arc<Mutex<CoreState>>) -> Response {
@@ -253,6 +305,12 @@ fn supported_stores() -> Value {
         { "id": "steam", "label": "Steam", "auto": true, "note": "Steam libraries and app manifests" },
         { "id": "epic", "label": "Epic Games", "auto": true, "note": "Epic manifests and Heroic" },
         { "id": "gog", "label": "GOG", "auto": true, "note": "Heroic installs and GOG game folders" },
+        { "id": "itch", "label": "itch.io", "auto": true, "note": "itch app install folders" },
+        { "id": "ea", "label": "EA App", "auto": true, "note": "EA Games and Origin Games folders" },
+        { "id": "ubisoft", "label": "Ubisoft Connect", "auto": true, "note": "Ubisoft Game Launcher games folder" },
+        { "id": "battlenet", "label": "Battle.net", "auto": true, "note": "Blizzard game folders in Program Files" },
+        { "id": "xbox", "label": "Xbox", "auto": true, "note": "XboxGames install folders" },
+        { "id": "lutris", "label": "Lutris", "auto": true, "note": "Lutris native Linux game entries" },
         { "id": "local", "label": "Game folder", "auto": false, "note": "Any folder you add" },
     ])
 }
@@ -281,9 +339,30 @@ struct ImportData {
     imported_at: Option<u64>,
 }
 
+fn parse_selected_roots(body: &Map<String, Value>) -> Option<Vec<(Store, String)>> {
+    let list = body.get("selected_roots")?.as_array()?;
+    if list.is_empty() {
+        return None;
+    }
+    let mut selected = Vec::with_capacity(list.len());
+    for item in list {
+        let store = item
+            .get("store")
+            .and_then(Value::as_str)
+            .and_then(|value| serde_json::from_value::<Store>(Value::String(value.to_string())).ok());
+        let path = item.get("path").and_then(Value::as_str).filter(|path| !path.is_empty());
+        match (store, path) {
+            (Some(store), Some(path)) => selected.push((store, path.to_string())),
+            _ => return None,
+        }
+    }
+    Some(selected)
+}
+
 fn run_import(
     core: &mut CoreState,
     restore_hidden: bool,
+    selected_roots: Option<&[(Store, String)]>,
 ) -> Result<ImportData, (u16, &'static str, String)> {
     if restore_hidden {
         core.app
@@ -291,7 +370,10 @@ fn run_import(
             .map_err(|message| (500, "save_failed", message))?;
     }
     let config: Config = core.app.config().clone();
-    let library = scan::import_library(&config, &core.scan_env);
+    let mut library = scan::import_library(&config, &core.scan_env);
+    if let Some(selected) = selected_roots {
+        restrict_library_to_roots(&mut library, selected);
+    }
     core.app
         .set_library_from_scan(library)
         .map_err(|message| (500, "save_failed", message))?;
@@ -350,9 +432,10 @@ fn import_route(request: &Request, state: &Arc<Mutex<CoreState>>) -> Response {
         .get("restore_hidden")
         .and_then(Value::as_bool)
         .unwrap_or(false);
+    let selected_roots = parse_selected_roots(&body);
 
     let mut core = lock_state(state);
-    match run_import(&mut core, restore_hidden) {
+    match run_import(&mut core, restore_hidden, selected_roots.as_deref()) {
         Ok(data) => {
             let message = import_message(data.total, data.roots.len());
             json_response(200, &import_payload(data, message))
@@ -377,7 +460,7 @@ fn roots_route(request: &Request, state: &Arc<Mutex<CoreState>>) -> Response {
     if let Err(message) = core.app.add_custom_root(Path::new(trimmed)) {
         return error_response(400, "invalid_path", message);
     }
-    match run_import(&mut core, false) {
+    match run_import(&mut core, false, None) {
         Ok(data) => {
             let message = roots_message(data.total.saturating_sub(before));
             json_response(200, &import_payload(data, message))
@@ -905,8 +988,12 @@ mod tests {
             let _ = std::fs::remove_dir_all(&dir);
             let home = dir.join("home");
             std::fs::create_dir_all(&home).unwrap();
-            let data_dir = dir.join("data");
             let env = ScanEnv::for_home(&home);
+            Self::start_with_env(dir, env)
+        }
+
+        fn start_with_env(dir: PathBuf, env: ScanEnv) -> Self {
+            let data_dir = dir.join("data");
             let state = Arc::new(Mutex::new(CoreState::load(data_dir, env)));
             let handle = start(0, state).unwrap();
             let addr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), handle.port());
@@ -1040,7 +1127,7 @@ mod tests {
         assert!(json["games"].as_array().unwrap().is_empty());
         assert!(json["roots"].as_array().unwrap().is_empty());
         assert_eq!(json["hidden_count"], 0);
-        assert_eq!(json["supported_stores"].as_array().unwrap().len(), 4);
+        assert_eq!(json["supported_stores"].as_array().unwrap().len(), 10);
         assert!(json["data_dir"].as_str().unwrap().contains("ruster-server-test"));
 
         let state_query = server.get("/api/state?refresh=1");
@@ -1422,5 +1509,84 @@ mod tests {
             .as_bytes(),
         );
         assert_eq!(too_big.status, 413);
+    }
+
+    #[test]
+    fn preview_lists_roots_and_import_can_take_only_selected_roots() {
+        let n = NEXT.fetch_add(1, Ordering::SeqCst);
+        let dir = std::env::temp_dir().join(format!(
+            "ruster-server-preview-test-{}-{n}",
+            std::process::id()
+        ));
+        let _ = std::fs::remove_dir_all(&dir);
+        let home = dir.join("home");
+        let itch_root = home.join("itch/apps");
+        let game_dir = home.join("Games/Drift");
+        let lutris_dir = home.join(".config/lutris/games");
+        for path in [
+            itch_root.join("Glasshouse/Glasshouse.sh"),
+            game_dir.join("Drift.sh"),
+        ] {
+            std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+            std::fs::write(&path, "#!/bin/sh\nexit 0\n").unwrap();
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::PermissionsExt;
+                std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            }
+        }
+        std::fs::create_dir_all(&lutris_dir).unwrap();
+        std::fs::write(
+            lutris_dir.join("drift.yml"),
+            format!(
+                "game:\n  exe: {}\n  working_dir: {}\nname: Drift\n",
+                game_dir.join("Drift.sh").display(),
+                game_dir.display()
+            ),
+        )
+        .unwrap();
+        let env = ScanEnv {
+            home: Some(home.clone()),
+            xdg_config_home: Some(home.join(".config")),
+            xdg_data_home: Some(home.join(".local/share")),
+            itch_roots: vec![itch_root.clone()],
+            lutris_config_dirs: vec![lutris_dir],
+            ..ScanEnv::default()
+        };
+        let server = TestServer::start_with_env(dir.clone(), env);
+
+        let preview = server.get("/api/preview");
+        assert_eq!(preview.status, 200);
+        let preview_json = preview.json();
+        assert_eq!(preview_json["total"], 2);
+        let roots = preview_json["roots"].as_array().unwrap();
+        assert_eq!(roots.len(), 2);
+        assert!(roots
+            .iter()
+            .any(|root| root["store"] == "itch" && root["game_count"] == 1));
+        assert!(roots
+            .iter()
+            .any(|root| root["store"] == "lutris" && root["game_count"] == 1));
+
+        let state = server.get("/api/state").json();
+        assert!(
+            state["games"].as_array().unwrap().is_empty(),
+            "preview must not commit the import"
+        );
+
+        let body = json!({
+            "selected_roots": [{ "store": "itch", "path": itch_root.to_string_lossy() }]
+        })
+        .to_string();
+        let imported = server.post_json("/api/import", &body);
+        assert_eq!(imported.status, 200);
+        let imported_json = imported.json();
+        assert_eq!(imported_json["total"], 1);
+        assert_eq!(imported_json["games"][0]["store"], "itch");
+        assert_eq!(imported_json["roots"].as_array().unwrap().len(), 1);
+
+        let all = server.post_json("/api/import", "{}").json();
+        assert_eq!(all["total"], 2);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

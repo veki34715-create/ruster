@@ -11,6 +11,12 @@ pub enum Store {
     Steam,
     Epic,
     Gog,
+    Itch,
+    Ea,
+    Ubisoft,
+    Battlenet,
+    Xbox,
+    Lutris,
     Local,
 }
 
@@ -20,6 +26,12 @@ impl Store {
             Store::Steam => "steam",
             Store::Epic => "epic",
             Store::Gog => "gog",
+            Store::Itch => "itch",
+            Store::Ea => "ea",
+            Store::Ubisoft => "ubisoft",
+            Store::Battlenet => "battlenet",
+            Store::Xbox => "xbox",
+            Store::Lutris => "lutris",
             Store::Local => "local",
         }
     }
@@ -29,6 +41,12 @@ impl Store {
             Store::Steam => "Steam",
             Store::Epic => "Epic Games",
             Store::Gog => "GOG",
+            Store::Itch => "itch.io",
+            Store::Ea => "EA App",
+            Store::Ubisoft => "Ubisoft Connect",
+            Store::Battlenet => "Battle.net",
+            Store::Xbox => "Xbox",
+            Store::Lutris => "Lutris",
             Store::Local => "Local",
         }
     }

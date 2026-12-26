@@ -11,10 +11,17 @@ Ruster is an open-source game launcher written in Rust. It scans the game librar
 
 - **One-click Import libraries.** Ruster scans supported launcher locations plus any folders you add, de-duplicates entries, and builds one normalized index sorted by title.
 - **Signal Deck dashboard.** A local web dashboard served by the Rust binary gives you your library, store filters, search, launch state, and import controls. It runs in the optional native window or in your normal browser.
-- **Auto-detection.** On import, Ruster looks in these places:
+- **Preview before import.** **Import libraries** scans first and lists every detected library with its store, folder, and game count. Nothing is saved until you confirm; untick any library you want to leave out, then import the rest.
+- **Auto-detection.** Ruster looks in these places:
   - **Steam:** Steam library folders and `steamapps/appmanifest_*.acf` manifests.
   - **Epic Games:** Epic Games Launcher manifests (`.item` files) and Heroic's installed-games records.
   - **GOG:** Heroic's installed GOG records, plus GOG games added with **Add folder** (`goggame-*.info` metadata is read automatically).
+  - **itch.io:** the itch app install folders (`%APPDATA%\itch\apps`, `~/Library/Application Support/itch/apps`, `~/.config/itch/apps`).
+  - **EA App:** each game folder under `EA Games` or `Origin Games` in Program Files.
+  - **Ubisoft Connect:** each game folder under `Ubisoft\Ubisoft Game Launcher\games`.
+  - **Battle.net:** Blizzard game folders in Program Files that contain `.build.info`, `.product.db`, or `.flavor.info`.
+  - **Xbox / Game Pass:** each folder under `XboxGames` (the executable named in `MicrosoftGame.Config` is used when present).
+  - **Lutris:** native Linux entries in `~/.config/lutris/games/*.yml` and `~/.local/share/lutris/games/*.yml`. Entries whose executable is not directly runnable (for example Wine-only ones) are skipped and listed as a scan note.
   - **Any other launcher:** use **Add folder** to point at a folder of games (or a single game folder), and use **Change executable** if the right binary was not detected.
 - **Direct launch.** Ruster resolves the executable from your override, the store metadata, or the scanner match, checks that it still exists, and spawns it directly from disk without opening a storefront client. If a launch fails, you get a clear error instead of a silent no-op.
 - **Proton direct runtime on Linux.** Windows `.exe` games on Linux are started with a Proton runtime found on disk (for example, one installed in Steam) using `proton run` with a private `STEAM_COMPAT_DATA_PATH` per game. Proton is used only as a runtime; the Steam client is not started.
@@ -37,6 +44,15 @@ cd ruster-<version>-linux-<arch>
 ```
 
 Both binaries are self-contained: the dashboard HTML, CSS, JavaScript, and font are compiled into the executable, so no extra `web/` folder is needed next to them. `ruster-desktop` is included when the release was built on a machine with `webkit2gtk-4.1` available.
+
+### Windows and macOS builds
+
+The **Release** workflow (`.github/workflows/release.yml`) builds a Windows portable zip plus an Inno Setup installer (`scripts/package-windows.ps1`, `scripts/ruster.iss`) and a universal macOS `Ruster.app` with `.dmg` and `.tar.gz` (`scripts/package-macos.sh`), smoke-tests the engine on each operating system, and attaches the files to the release for the pushed `v*` tag. It can also be run from the Actions tab without a tag to build the files without publishing.
+
+Builds are unsigned unless signing secrets are added to the repository:
+
+- Windows: `WINDOWS_CERTIFICATE_BASE64` and `WINDOWS_CERTIFICATE_PASSWORD` (PFX) sign the executable and installer with `signtool`.
+- macOS: `MACOS_CERTIFICATE_P12`, `MACOS_CERTIFICATE_PASSWORD`, and `MACOS_KEYCHAIN_PASSWORD` sign with a Developer ID Application identity; adding `MACOS_NOTARY_APPLE_ID`, `MACOS_NOTARY_PASSWORD`, and `MACOS_NOTARY_TEAM_ID` notarizes the `.dmg`. Without them the app is ad-hoc signed.
 
 ### Build from source
 
@@ -106,9 +122,9 @@ Ruster is honest about what it does and does not do:
 
 - **No DRM or anti-cheat changes.** Ruster launches the files already on disk as your user. It does not bypass, patch, or remove DRM, anti-cheat, or storefront licensing.
 - **Proton must already be installed.** Running Windows games on Linux requires a Proton runtime on disk (for example installed through Steam or placed in a standard Steam `compatibilitytools.d` location). Ruster uses it directly and does not download or bundle Proton.
-- **Phase 1 auto-detection** covers Steam, Epic Games Launcher, Heroic (Epic and GOG), GOG metadata via Add folder, and manually added folders.
-- **Phase 2 stores are planned as first-class integrations:** itch.io, EA App, Ubisoft Connect, Battle.net, Lutris, and Xbox / Game Pass. Today they work only through **Add folder** when they expose a launchable executable inside each game's folder.
-- **Release binaries:** only Linux archives are produced right now. There are no Windows or macOS release binaries yet; the code is structured to support them, but they are not shipped or tested as releases.
+- **Auto-detection** covers Steam, Epic Games Launcher, Heroic (Epic and GOG), GOG metadata via Add folder, itch.io, EA App, Ubisoft Connect, Battle.net, Xbox / Game Pass, Lutris (native Linux entries), and manually added folders. Detection of EA App, Ubisoft Connect, Battle.net, and Xbox reads the default install folders; games in custom library folders can still be added with **Add folder**.
+- **Xbox / Game Pass licensing.** Some Microsoft Store titles check the Store licence service when they start. Ruster starts the executable directly and does not provide that service, so a title that refuses to start outside the Xbox app may need **Change executable** or the Xbox app itself.
+- **Release binaries:** Linux archives are attached to [Releases](https://github.com/veki34715-create/ruster/releases). Windows and macOS builds are produced by the `Release` workflow; they are unsigned until the signing secrets above are configured.
 - **Storefront clients are not managed.** Ruster does not install, update, or sign in to games for you.
 
 ## Verification and development
@@ -118,14 +134,17 @@ Run the checks from the repository root:
 ```bash
 cargo test                              # unit and integration tests
 node --check web/app.js                 # frontend syntax check (Node required for this check only)
-bash -n scripts/package-release.sh scripts/check-idle.sh
+bash -n scripts/package-release.sh scripts/package-macos.sh scripts/check-idle.sh
 ```
 
 Additional development helpers:
 
 - `scripts/check-idle.sh [PID]` — on Linux, samples a running Ruster process (default: the newest `target/release/ruster`) and prints average and peak RSS, CPU seconds used, idle CPU percentage, and elapsed seconds.
-- `scripts/package-release.sh [--no-native]` — builds the release binaries, stages them with `README.md`, `LICENSE`, and the bundled font license, and writes `.tar.gz`, `.zip`, and `SHA256SUMS` under `dist/`.
-- `.github/workflows/ci.yml` runs `cargo test --locked`, the frontend syntax check, and a `cargo check --locked --features native-window` job with WebKitGTK and GTK development packages installed.
+- `scripts/package-release.sh [--no-native]` — builds the Linux release binaries, stages them with `README.md`, `LICENSE`, and the bundled font license, and writes `.tar.gz`, `.zip`, and `SHA256SUMS` under `dist/`.
+- `scripts/package-windows.ps1 [-SkipInstaller] [-SkipSign]` — on Windows, builds with `native-window`, writes the portable zip, builds the Inno Setup installer when `ISCC.exe` is available, signs when the certificate variables are set, and writes `SHA256SUMS-windows.txt` under `dist/`.
+- `scripts/package-macos.sh [--universal]` — on macOS, builds `Ruster.app` (universal when `--universal` is passed), signs it (Developer ID when configured, otherwise ad-hoc), writes the `.dmg` and `.tar.gz`, and records `SHA256SUMS-macos.txt` under `dist/`.
+- `.github/workflows/ci.yml` runs `cargo test --locked`, the frontend syntax check, and `cargo check --locked --features native-window` on Linux, Windows, and macOS.
+- `.github/workflows/release.yml` runs on `v*` tags (or manually) to build and attach Linux, Windows, and macOS files to the GitHub release.
 
 Performance figures are not hard-coded in this README. Measure idle RSS and CPU on your own machine with `scripts/check-idle.sh`; published release numbers come from that script and are recorded in the release notes.
 
