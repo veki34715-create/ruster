@@ -456,7 +456,9 @@
 
   function storeCounts() {
     const counts = { all: state.games.length };
-    for (const filter of FILTERS) counts[filter.id] = 0;
+    for (const filter of FILTERS) {
+      if (filter.id !== 'all') counts[filter.id] = 0;
+    }
     for (const game of state.games) {
       const key = storeKey(game.store);
       counts[key] = (counts[key] || 0) + 1;
