@@ -43,7 +43,8 @@ Goal: a player can open Ruster, import installed games, and launch one directly 
 - [x] Direct launcher starts the chosen executable without invoking any store client, tracks running games, and reports actionable errors.
 - [x] Dashboard covers loading, empty, error, success, search/filter/sort, import, launch, override, and remove flows at desktop and phone widths.
 - [x] Unit/integration tests pass for parsers, scanner, direct launch, override, and API validation.
-- [x] Idle resource use is measured on the release server; release archive, tag, push, and GitHub release are produced.
+- [x] Idle resource use is measured on the release server; release archives, tag `v1.0.0`, and push to `main` are done.
+- [ ] GitHub release `v1.0.0` published with the three archives attached (pending: needs the owner's approval to publish).
 
 Acceptance: the dashboard opens with zero games and a clear import path; importing a fixture library adds games; pressing Launch starts the game's executable directly and shows a success/running state; a failed or missing executable shows a clear error with a way to choose the executable.
 
