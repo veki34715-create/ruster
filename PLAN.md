@@ -53,11 +53,17 @@ Acceptance: the dashboard opens with zero games and a clear import path; importi
 ## Phase 2: First-class launcher coverage and installers
 Goal: every major storefront has one-tap discovery and players on Windows/macOS get native installers.
 
-- [ ] Add itch.io, EA App, Ubisoft Connect, Battle.net, Lutris, and Xbox/Game Pass discovery with fixtures.
+- [x] Add itch.io, EA App, Ubisoft Connect, Battle.net, Lutris, and Xbox/Game Pass discovery with fixtures.
+  - `src/scan/launchers.rs` scans itch.io install folders, EA/Origin Games, Ubisoft Game Launcher games, Battle.net marker folders (`.build.info`, `.product.db`, `.flavor.info`), `XboxGames` (executable from `MicrosoftGame.Config` when present), and Lutris native Linux YAML entries (Wine-only entries are skipped with a scan note). Six unit tests plus a preview/selective-import server test cover them; an itch.io test game was detected and imported through the live engine.
+  - Known limit: EA, Ubisoft, Battle.net and Xbox scanning reads the default install folders; games in custom library folders still need **Add folder**.
 - [ ] Add Windows and macOS release builds, installer/signing pipeline, and native-window runtime checks on those platforms.
-- [ ] Add onboarding preview of detected stores before committing the import.
+  - Done: `scripts/package-windows.ps1` + `scripts/ruster.iss` (portable zip, Inno Setup installer, optional Authenticode signing), `scripts/package-macos.sh` (universal `Ruster.app`, `.dmg`, `.tar.gz`, Developer ID signing and notarization when secrets exist), `.github/workflows/release.yml` (builds, smoke-tests the engine in server mode, attaches files to a `v*` release), and the `native-window` compile check on Ubuntu, Windows and macOS in `ci.yml`.
+  - Verified on GitHub Actions run 51892464908 (build-only dispatch): Linux package + smoke test passed, Windows package (zip + Inno Setup installer) + smoke test passed, CI `cargo check --features native-window` passed on all three operating systems. The macOS job was still queued at the time of writing.
+  - Still open: the macOS job result; a signing certificate is not configured, so no signed installer has been produced; the native window has not been launched and a game has not been launched from a Windows or macOS installer.
+- [x] Add onboarding preview of detected stores before committing the import.
+  - `GET /api/preview` scans without saving and returns each detected library with its store and game count; the import dialog lists them with checkboxes and an `Import N games` button, and `POST /api/import` accepts `selected_roots` so only ticked libraries are committed. Covered by a server test and phone/desktop browser runs (untick a library, confirm, index updates).
 
-Acceptance: each listed launcher is discovered without manual folder entry, and a signed installer launches a real game directly on Windows or macOS.
+Acceptance: each listed launcher is discovered without manual folder entry, and a signed installer launches a real game directly on Windows or macOS. (Discovery and preview are met; installer signing and a real launch on Windows or macOS remain open.)
 
 ## Phase 3: Launch depth and large libraries
 Goal: Ruster stays quick and correct for large multi-store libraries and advanced launch setups.
