@@ -1563,19 +1563,6 @@
   async function clearProfile() {
     const game = currentGame();
     if (!game || state.game.profileBusy) return;
-    const hasInput =
-      Boolean(state.profiles[game.id]) ||
-      (els.profileArgs && els.profileArgs.value.trim() !== '') ||
-      (els.profileEnv && els.profileEnv.value.trim() !== '') ||
-      (els.profileWorkdir && els.profileWorkdir.value.trim() !== '') ||
-      (els.profileProton && els.profileProton.value.trim() !== '');
-    if (!hasInput) {
-      state.game.profileError = '';
-      state.game.profileSuccess = '';
-      state.game.profileDirty = false;
-      renderGameDialog();
-      return;
-    }
     state.game.profileBusy = true;
     state.game.profileError = '';
     state.game.profileSuccess = '';
