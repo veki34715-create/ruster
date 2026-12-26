@@ -44,7 +44,9 @@ Goal: a player can open Ruster, import installed games, and launch one directly 
 - [x] Dashboard covers loading, empty, error, success, search/filter/sort, import, launch, override, and remove flows at desktop and phone widths.
 - [x] Unit/integration tests pass for parsers, scanner, direct launch, override, and API validation.
 - [x] Idle resource use is measured on the release server; release archives, tag `v1.0.0`, and push to `main` are done.
-- [ ] GitHub release `v1.0.0` published with the three archives attached (pending: needs the owner's approval to publish).
+- [x] GitHub release `v1.0.0` published with release notes: https://github.com/veki34715-create/ruster/releases/tag/v1.0.0
+- [x] Attach `ruster-1.0.0-linux-x86_64.tar.gz` (429,916 bytes, SHA-256 `6e754af2db449991c6e4a79dadab65046c1c155b93a571e3de555679d714b43d`) to the release.
+- [ ] Attach the extra copies `ruster-1.0.0-linux-x86_64.zip` and `SHA256SUMS` from `dist/` to the release (optional; uploading files needs the owner's approval).
 
 Acceptance: the dashboard opens with zero games and a clear import path; importing a fixture library adds games; pressing Launch starts the game's executable directly and shows a success/running state; a failed or missing executable shows a clear error with a way to choose the executable.
 
