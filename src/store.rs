@@ -1,5 +1,5 @@
 use crate::model::{
-    launch_kind_for_executable, Config, Game, Library,
+    launch_kind_for_executable, Config, Game, LaunchProfile, LaunchRecord, Library, MAX_HISTORY,
 };
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -102,6 +102,44 @@ impl AppState {
             return Ok(());
         }
         self.config.hidden_ids.clear();
+        self.persist_config()
+    }
+
+    pub fn profile(&self, id: &str) -> LaunchProfile {
+        self.config.profiles.get(id).cloned().unwrap_or_default()
+    }
+
+    pub fn set_profile(&mut self, id: &str, profile: LaunchProfile) -> Result<LaunchProfile, String> {
+        if self.game(id).is_none() {
+            return Err("That game is not in the index. Re-import your libraries.".to_string());
+        }
+        let cleared = profile.is_empty();
+        if cleared {
+            self.config.profiles.remove(id);
+        } else {
+            self.config.profiles.insert(id.to_string(), profile.clone());
+        }
+        self.persist_config()?;
+        Ok(if cleared {
+            LaunchProfile::default()
+        } else {
+            profile
+        })
+    }
+
+    pub fn history(&self) -> &[LaunchRecord] {
+        &self.config.history
+    }
+
+    pub fn record_exits(&mut self, exits: Vec<LaunchRecord>) -> Result<(), String> {
+        if exits.is_empty() {
+            return Ok(());
+        }
+        self.config.history.extend(exits);
+        let overflow = self.config.history.len().saturating_sub(MAX_HISTORY);
+        if overflow > 0 {
+            self.config.history.drain(0..overflow);
+        }
         self.persist_config()
     }
 

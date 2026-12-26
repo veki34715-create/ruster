@@ -145,6 +145,10 @@
               <span class="count-label" id="library-count">Loading…</span>
             </div>
             <div class="library-tools">
+              <button type="button" class="button button-quiet rescan-button" id="rescan-button">
+                <svg class="icon" aria-hidden="true"><use href="#i-refresh"></use></svg>
+                <span id="rescan-label">Rescan</span>
+              </button>
               <label class="sort-field" for="sort-select">
                 <span>Sort</span>
                 <span class="select-wrap">
@@ -331,6 +335,43 @@
           </form>
           <p class="field-error" id="override-error" role="alert" hidden></p>
           <p class="field-success" id="override-success" role="status" hidden></p>
+        </section>
+
+        <section class="detail-section" aria-labelledby="profile-title">
+          <h3 id="profile-title">Launch options</h3>
+          <p class="field-help" id="profile-help">Optional extras Ruster adds when it starts this game. Leave everything empty to use the defaults.</p>
+          <form class="profile-form" id="profile-form" novalidate>
+            <div class="profile-field">
+              <label class="field-label" for="profile-args">Extra arguments</label>
+              <input id="profile-args" type="text" placeholder="--windowed --skip-launcher" autocomplete="off" spellcheck="false" aria-describedby="profile-args-help">
+              <p class="field-help" id="profile-args-help">Separate them with spaces. Put double quotes around an argument that has spaces: "--profile" "my saves".</p>
+            </div>
+            <div class="profile-field">
+              <label class="field-label" for="profile-env">Environment variables</label>
+              <textarea id="profile-env" rows="2" placeholder="WINEDLLOVERRIDES=dinput8=n,b" spellcheck="false" autocomplete="off" aria-describedby="profile-env-help"></textarea>
+              <p class="field-help" id="profile-env-help">One NAME=value pair per line.</p>
+            </div>
+            <div class="profile-field">
+              <label class="field-label" for="profile-workdir">Working folder <span class="field-optional">Optional</span></label>
+              <input id="profile-workdir" type="text" placeholder="Defaults to the install folder" autocomplete="off" spellcheck="false">
+            </div>
+            <div class="profile-field">
+              <label class="field-label" for="profile-proton">Proton runtime <span class="field-optional">Optional, Proton games</span></label>
+              <input id="profile-proton" type="text" placeholder="/home/you/.steam/steam/steamapps/common/Proton 9.0/proton" autocomplete="off" spellcheck="false">
+            </div>
+            <div class="profile-actions">
+              <button type="submit" class="button button-secondary" id="profile-save-button">Save launch options</button>
+              <button type="button" class="button button-quiet" id="profile-clear-button">Clear</button>
+            </div>
+          </form>
+          <p class="field-error" id="profile-error" role="alert" hidden></p>
+          <p class="field-success" id="profile-success" role="status" hidden></p>
+        </section>
+
+        <section class="detail-section" aria-labelledby="history-title">
+          <h3 id="history-title">Recent exits</h3>
+          <p class="field-help">The last few times Ruster started this game and how each run ended.</p>
+          <ul class="history-list" id="game-history"></ul>
         </section>
 
         <section class="detail-section danger-section" aria-labelledby="remove-title">

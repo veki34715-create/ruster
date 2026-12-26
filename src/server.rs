@@ -1,10 +1,11 @@
 use crate::launcher::{LaunchEnv, Launcher};
-use crate::model::{Config, Game, LibraryRoot, Store};
+use crate::model::{Config, Game, LaunchProfile, LibraryRoot, Store};
 use crate::runtime;
 use crate::scan::{self, ScanEnv};
 use crate::store::AppState;
 use serde::Serialize;
 use serde_json::{json, Map, Value};
+use std::collections::{BTreeMap, HashSet};
 use std::io::{self, Read, Write};
 use std::net::{SocketAddr, TcpListener, TcpStream};
 use std::path::{Path, PathBuf};
@@ -184,8 +185,10 @@ fn route_get(path: &str, state: &Arc<Mutex<CoreState>>) -> Response {
 fn route_post(path: &str, request: &Request, state: &Arc<Mutex<CoreState>>) -> Response {
     match path {
         "/api/import" => import_route(request, state),
+        "/api/rescan" => rescan_route(state),
         "/api/roots" => roots_route(request, state),
         "/api/launch" => launch_route(request, state),
+        "/api/profile" => profile_route(request, state),
         "/api/override" => override_route(request, state),
         "/api/remove" => remove_route(request, state),
         _ => error_response(404, "not_found", "That API route does not exist."),
@@ -279,11 +282,23 @@ fn preview_response(state: &Arc<Mutex<CoreState>>) -> Response {
     json_response(200, &body)
 }
 
+const HISTORY_IN_STATE: usize = 20;
+
+fn drain_exits(core: &mut CoreState) {
+    let exits = core.launcher.take_exits();
+    if !exits.is_empty() {
+        let _ = core.app.record_exits(exits);
+    }
+}
+
 fn state_response(state: &Arc<Mutex<CoreState>>) -> Response {
     let mut core = lock_state(state);
     let running = core.launcher.refresh();
+    drain_exits(&mut core);
     let games = core.app.library().games.clone();
     let roots = visible_roots(&games, &core.app.library().roots);
+    let history = core.app.history();
+    let recent_history = &history[history.len().saturating_sub(HISTORY_IN_STATE)..];
     let body = json!({
         "version": crate::VERSION,
         "platform": std::env::consts::OS,
@@ -296,6 +311,8 @@ fn state_response(state: &Arc<Mutex<CoreState>>) -> Response {
         "custom_roots": core.app.config().custom_roots.clone(),
         "hidden_count": core.app.hidden_count(),
         "supported_stores": supported_stores(),
+        "profiles": core.app.config().profiles.clone(),
+        "history": recent_history,
     });
     json_response(200, &body)
 }
@@ -318,6 +335,7 @@ fn supported_stores() -> Value {
 fn stats_response(state: &Arc<Mutex<CoreState>>) -> Response {
     let mut core = lock_state(state);
     let running = core.launcher.refresh();
+    drain_exits(&mut core);
     let stats = runtime::snapshot(core.started_at);
     let body = json!({
         "rss_bytes": stats.rss_bytes,
@@ -444,6 +462,91 @@ fn import_route(request: &Request, state: &Arc<Mutex<CoreState>>) -> Response {
     }
 }
 
+fn game_changed(old: &Game, new: &Game) -> bool {
+    old.title != new.title
+        || old.executable != new.executable
+        || old.install_dir != new.install_dir
+        || old.launch_kind != new.launch_kind
+        || old.size_bytes != new.size_bytes
+        || old.app_id != new.app_id
+        || old.args != new.args
+        || old.needs_executable != new.needs_executable
+}
+
+fn rescan_route(state: &Arc<Mutex<CoreState>>) -> Response {
+    let mut core = lock_state(state);
+    let before: BTreeMap<String, Game> = core
+        .app
+        .library()
+        .games
+        .iter()
+        .map(|game| (game.id.clone(), game.clone()))
+        .collect();
+    let config: Config = core.app.config().clone();
+    let library = scan::import_library(&config, &core.scan_env);
+    let after: HashSet<&str> = library.games.iter().map(|game| game.id.as_str()).collect();
+    let added = library
+        .games
+        .iter()
+        .filter(|game| !before.contains_key(&game.id))
+        .count();
+    let removed = before.keys().filter(|id| !after.contains(id.as_str())).count();
+    let updated = library
+        .games
+        .iter()
+        .filter(|game| before.get(&game.id).is_some_and(|old| game_changed(old, game)))
+        .count();
+    let total = library.games.len();
+    let unchanged = total.saturating_sub(added + updated);
+    let warnings = library.warnings.clone();
+    let imported_at = library.imported_at;
+    let changed = added + removed + updated > 0;
+    let games = if changed {
+        if let Err(message) = core.app.set_library_from_scan(library) {
+            return error_response(500, "save_failed", message);
+        }
+        core.app.library().games.clone()
+    } else {
+        core.app.library().games.clone()
+    };
+    let roots = visible_roots(&games, &core.app.library().roots);
+    let message = if changed {
+        format!(
+            "Rescan updated the index: {added} added, {removed} removed, {updated} updated."
+        )
+    } else {
+        format!(
+            "Up to date: {} unchanged.",
+            if total == 1 { "1 game".to_string() } else { format!("{total} games") }
+        )
+    };
+    let data = ImportData {
+        total,
+        hidden: core.app.hidden_count(),
+        roots,
+        games,
+        warnings,
+        imported_at,
+    };
+    json_response(
+        200,
+        &json!({
+            "ok": true,
+            "added": added,
+            "removed": removed,
+            "updated": updated,
+            "unchanged": unchanged,
+            "total": data.total,
+            "hidden": data.hidden,
+            "games": data.games,
+            "roots": data.roots,
+            "warnings": data.warnings,
+            "imported_at": data.imported_at,
+            "message": message,
+        }),
+    )
+}
+
 fn roots_route(request: &Request, state: &Arc<Mutex<CoreState>>) -> Response {
     let body = match parse_json_object(request, false) {
         Ok(body) => body,
@@ -494,7 +597,10 @@ fn launch_route(request: &Request, state: &Arc<Mutex<CoreState>>) -> Response {
         }
     };
 
-    match core.launcher.launch(&game) {
+    let profile = core.app.profile(&game.id);
+    let outcome = core.launcher.launch(&game, &profile);
+    drain_exits(&mut core);
+    match outcome {
         Ok(run) => {
             let running = run.running;
             let message = if running {
@@ -516,6 +622,118 @@ fn launch_route(request: &Request, state: &Arc<Mutex<CoreState>>) -> Response {
             let status = if err.code == "already_running" { 409 } else { 422 };
             error_response(status, err.code, err.message)
         }
+    }
+}
+
+fn valid_env_key(key: &str) -> bool {
+    let mut chars = key.chars();
+    match chars.next() {
+        Some(first) if first.is_ascii_alphabetic() || first == '_' => {}
+        _ => return false,
+    }
+    key.len() <= 64 && chars.all(|c| c.is_ascii_alphanumeric() || c == '_')
+}
+
+fn profile_route(request: &Request, state: &Arc<Mutex<CoreState>>) -> Response {
+    let body = match parse_json_object(request, true) {
+        Ok(body) => body,
+        Err(failure) => return error_response(failure.0, failure.1, failure.2),
+    };
+    let id = match body.get("id").and_then(Value::as_str).filter(|id| !id.trim().is_empty()) {
+        Some(id) => id,
+        None => return error_response(400, "invalid_request", "Choose a game to update first."),
+    };
+
+    let mut profile = LaunchProfile::default();
+
+    if let Some(value) = body.get("args") {
+        let Some(list) = value.as_array() else {
+            return error_response(400, "invalid_profile", "Launch arguments must be a list of text values.");
+        };
+        if list.len() > 32 {
+            return error_response(400, "invalid_profile", "Keep custom launch arguments to 32 or fewer.");
+        }
+        for item in list {
+            let Some(text) = item.as_str() else {
+                return error_response(400, "invalid_profile", "Launch arguments must be text values.");
+            };
+            let trimmed = text.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
+            if trimmed.len() > 300 {
+                return error_response(400, "invalid_profile", "One launch argument is longer than 300 characters.");
+            }
+            profile.args.push(trimmed.to_string());
+        }
+    }
+
+    if let Some(value) = body.get("env") {
+        let Some(map) = value.as_object() else {
+            return error_response(400, "invalid_profile", "Environment variables must be a set of names and values.");
+        };
+        if map.len() > 30 {
+            return error_response(400, "invalid_profile", "Keep environment variables to 30 or fewer.");
+        }
+        for (key, value) in map {
+            if !valid_env_key(key) {
+                return error_response(
+                    400,
+                    "invalid_profile",
+                    format!("{key} is not a valid environment variable name. Use letters, digits and underscores, starting with a letter or underscore."),
+                );
+            }
+            let Some(value) = value.as_str() else {
+                return error_response(400, "invalid_profile", format!("The value for {key} must be text."));
+            };
+            if value.len() > 500 || value.contains('\0') {
+                return error_response(400, "invalid_profile", format!("The value for {key} is too long or contains an invalid character."));
+            }
+            if !value.is_empty() {
+                profile.env.insert(key.clone(), value.to_string());
+            }
+        }
+    }
+
+    if let Some(value) = body.get("working_dir") {
+        let trimmed = value.as_str().unwrap_or("").trim();
+        if !trimmed.is_empty() {
+            let path = PathBuf::from(trimmed);
+            if !path.is_dir() {
+                return error_response(422, "invalid_profile", format!("That working folder was not found: {}", path.display()));
+            }
+            profile.working_dir = Some(path);
+        }
+    }
+
+    if let Some(value) = body.get("proton") {
+        let trimmed = value.as_str().unwrap_or("").trim();
+        if !trimmed.is_empty() {
+            let path = PathBuf::from(trimmed);
+            if !path.is_file() {
+                return error_response(422, "invalid_profile", format!("That Proton runtime was not found: {}", path.display()));
+            }
+            profile.proton = Some(path);
+        }
+    }
+
+    let mut core = lock_state(state);
+    let title = match core.app.game(id) {
+        Some(game) => game.title.clone(),
+        None => {
+            return error_response(404, "not_found", "That game is not in the index. Re-import your libraries.");
+        }
+    };
+    match core.app.set_profile(id, profile) {
+        Ok(saved) => {
+            let message = if saved.is_empty() {
+                format!("Launch options cleared for {}.", title)
+            } else {
+                format!("Launch options saved for {}.", title)
+            };
+            json_response(200, &json!({ "ok": true, "id": id, "profile": saved, "message": message }))
+        }
+        Err(message) => error_response(500, "save_failed", message),
     }
 }
 
@@ -1588,5 +1806,199 @@ mod tests {
         let all = server.post_json("/api/import", "{}").json();
         assert_eq!(all["total"], 2);
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn profile_saves_validates_and_drives_launch_with_history() {
+        let server = TestServer::start();
+        let custom = server.dir.join("custom");
+        let games_dir = custom.join("Signal Run");
+        std::fs::create_dir_all(&games_dir).unwrap();
+        let exe = games_dir.join("SignalRun.sh");
+        let marker = server.dir.join("profile-marker.txt");
+        std::fs::write(
+            &exe,
+            format!(
+                "#!/bin/sh\n{{\nprintf 'args:%s\\n' \"$*\"\nprintf 'level:%s\\n' \"$RUSTER_TEST_LEVEL\"\nprintf 'pwd:%s\\n' \"$PWD\"\n}} > '{}'\nsleep 1\n",
+                marker.display()
+            ),
+        )
+        .unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+
+        let added = server.post_json(
+            "/api/roots",
+            &json!({ "path": custom.to_string_lossy() }).to_string(),
+        );
+        assert_eq!(added.status, 200, "add root failed: {}", added.body);
+        let state = server.get("/api/state").json();
+        let games = state["games"].as_array().unwrap();
+        assert_eq!(games.len(), 1, "state was: {state}");
+        let game_id = games[0]["id"].as_str().unwrap().to_string();
+        let title = games[0]["title"].as_str().unwrap().to_string();
+        assert!(state["profiles"].as_object().unwrap().is_empty());
+        assert!(state["history"].as_array().unwrap().is_empty());
+
+        let bad_env = server.post_json(
+            "/api/profile",
+            &json!({ "id": game_id, "env": { "1BAD": "x" } }).to_string(),
+        );
+        assert_eq!(bad_env.status, 400);
+        assert_eq!(bad_env.json()["error"]["code"], "invalid_profile");
+
+        let bad_args = server.post_json(
+            "/api/profile",
+            &json!({ "id": game_id, "args": "--zone" }).to_string(),
+        );
+        assert_eq!(bad_args.status, 400);
+
+        let missing_dir = server.post_json(
+            "/api/profile",
+            &json!({ "id": game_id, "working_dir": server.dir.join("missing-folder").to_string_lossy() }).to_string(),
+        );
+        assert_eq!(missing_dir.status, 422);
+        assert_eq!(missing_dir.json()["error"]["code"], "invalid_profile");
+
+        let missing_proton = server.post_json(
+            "/api/profile",
+            &json!({ "id": game_id, "proton": server.dir.join("no-proton").to_string_lossy() }).to_string(),
+        );
+        assert_eq!(missing_proton.status, 422);
+
+        let unknown = server.post_json(
+            "/api/profile",
+            &json!({ "id": "missing-game", "args": ["a"] }).to_string(),
+        );
+        assert_eq!(unknown.status, 404);
+
+        let alt = server.dir.join("alt-work");
+        std::fs::create_dir_all(&alt).unwrap();
+        let saved = server.post_json(
+            "/api/profile",
+            &json!({
+                "id": game_id,
+                "args": ["--zone", "harbor", "   ", "--mute"],
+                "env": { "RUSTER_TEST_LEVEL": "7" },
+                "working_dir": alt.to_string_lossy(),
+            })
+            .to_string(),
+        );
+        assert_eq!(saved.status, 200, "save failed: {}", saved.body);
+        let saved_json = saved.json();
+        assert_eq!(saved_json["profile"]["args"], json!(["--zone", "harbor", "--mute"]));
+        assert_eq!(saved_json["profile"]["env"]["RUSTER_TEST_LEVEL"], "7");
+        assert_eq!(saved_json["message"], format!("Launch options saved for {title}."));
+
+        let state = server.get("/api/state").json();
+        assert_eq!(state["profiles"][&game_id]["args"][1], "harbor");
+
+        let launch = server.post_json("/api/launch", &json!({ "id": game_id }).to_string());
+        assert_eq!(launch.status, 200, "launch failed: {}", launch.body);
+
+        let mut marker_text = String::new();
+        for _ in 0..100 {
+            if let Ok(text) = std::fs::read_to_string(&marker) {
+                if text.contains("pwd:") {
+                    marker_text = text;
+                    break;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+        assert!(
+            marker_text.contains("args:--zone harbor --mute"),
+            "marker was: {marker_text:?}"
+        );
+        assert!(marker_text.contains("level:7"), "marker was: {marker_text:?}");
+        assert!(
+            marker_text.contains(&format!("pwd:{}", alt.display())),
+            "marker was: {marker_text:?}"
+        );
+
+        let mut recorded = None;
+        for _ in 0..100 {
+            let state = server.get("/api/state").json();
+            if let Some(last) = state["history"].as_array().and_then(|list| list.last()) {
+                if last["game_id"] == game_id.as_str() {
+                    recorded = Some(last.clone());
+                    break;
+                }
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        let last = recorded.expect("the game exit should be recorded in history");
+        assert_eq!(last["title"], title.as_str());
+        assert_eq!(last["exit_code"], 0);
+        assert_eq!(last["success"], true);
+        assert!(last["ended_at"].as_u64().unwrap() >= last["started_at"].as_u64().unwrap());
+
+        let cleared = server.post_json("/api/profile", &json!({ "id": game_id }).to_string());
+        assert_eq!(cleared.status, 200);
+        let cleared_json = cleared.json();
+        assert_eq!(
+            cleared_json["profile"],
+            json!({ "args": [], "env": {}, "working_dir": null, "proton": null })
+        );
+        assert_eq!(cleared_json["message"], format!("Launch options cleared for {title}."));
+        let state = server.get("/api/state").json();
+        assert!(state["profiles"].as_object().unwrap().is_empty());
+    }
+
+    fn write_script(dir: &std::path::Path, name: &str) {
+        std::fs::create_dir_all(dir).unwrap();
+        let exe = dir.join(name);
+        std::fs::write(&exe, b"#!/bin/sh\nexit 0\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&exe, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+    }
+
+    #[test]
+    fn rescan_reports_added_removed_and_unchanged_games() {
+        let server = TestServer::start();
+        let custom = server.dir.join("rescan-lib");
+        write_script(&custom.join("Alpha Run"), "AlphaRun.sh");
+        write_script(&custom.join("Beta Run"), "BetaRun.sh");
+
+        let added = server.post_json(
+            "/api/roots",
+            &json!({ "path": custom.to_string_lossy() }).to_string(),
+        );
+        assert_eq!(added.status, 200, "add root failed: {}", added.body);
+        assert_eq!(server.get("/api/state").json()["games"].as_array().unwrap().len(), 2);
+
+        let up_to_date = server.post_json("/api/rescan", "{}");
+        assert_eq!(up_to_date.status, 200);
+        let up_json = up_to_date.json();
+        assert_eq!(up_json["added"], 0);
+        assert_eq!(up_json["removed"], 0);
+        assert_eq!(up_json["updated"], 0);
+        assert_eq!(up_json["unchanged"], 2);
+        assert_eq!(up_json["total"], 2);
+        assert_eq!(up_json["message"], "Up to date: 2 games unchanged.");
+
+        write_script(&custom.join("Gamma Run"), "GammaRun.sh");
+        let grown = server.post_json("/api/rescan", "{}").json();
+        assert_eq!(grown["added"], 1);
+        assert_eq!(grown["removed"], 0);
+        assert_eq!(grown["updated"], 0);
+        assert_eq!(grown["unchanged"], 2);
+        assert_eq!(grown["total"], 3);
+        assert_eq!(grown["games"].as_array().unwrap().len(), 3);
+        assert!(grown["message"].as_str().unwrap().contains("1 added, 0 removed, 0 updated"));
+
+        std::fs::remove_file(custom.join("Gamma Run").join("GammaRun.sh")).unwrap();
+        let shrunk = server.post_json("/api/rescan", "{}").json();
+        assert_eq!(shrunk["added"], 0);
+        assert_eq!(shrunk["removed"], 1);
+        assert_eq!(shrunk["total"], 2);
+        let state = server.get("/api/state").json();
+        assert_eq!(state["games"].as_array().unwrap().len(), 2);
     }
 }

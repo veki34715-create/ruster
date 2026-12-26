@@ -68,8 +68,16 @@ Acceptance: each listed launcher is discovered without manual folder entry, and 
 ## Phase 3: Launch depth and large libraries
 Goal: Ruster stays quick and correct for large multi-store libraries and advanced launch setups.
 
-- [ ] Virtualized game list, incremental rescan, duplicate-title handling, launch arguments and environment profiles.
-- [ ] Per-game launch presets (Proton version, runner arguments, working directory) and process exit history.
-- [ ] Automated resource-budget regression check in CI.
+- [x] Virtualized game list, incremental rescan, duplicate-title handling, launch arguments and environment profiles.
+  - Lists over 120 games render only the rows in view (plus a small buffer) with a fixed row height measured from a hidden sample card; smaller lists keep the plain grid. Window scroll and resize repaint the visible rows.
+  - `POST /api/rescan` re-reads the launchers, reports added/removed/updated/unchanged counts, and saves only when something changed; overrides, hidden games, launch profiles and history are untouched. The library header has a Rescan button.
+  - Games with the same title in different libraries stay separate (own folder, id and launch path); their cards carry a "N copies" tag so duplicates are visible instead of merged.
+  - `GET /api/state` returns per-game profiles and the last 20 exits; `POST /api/profile` validates and saves extra arguments (up to 32), environment variables (up to 30, checked names) and a working folder.
+- [x] Per-game launch presets (Proton version, runner arguments, working directory) and process exit history.
+  - The game dialog has a Launch options form (extra arguments with quoted values, NAME=value lines, working folder, Proton runtime override) and a Recent exits list with time, outcome and run length. Applies to direct and Proton launches; invalid working folders or Proton paths produce clear errors. Exits are recorded as they happen and kept in config (last 60).
+  - Covered by launcher and server tests (profile applied to a real script launch, validation errors, exit recorded with code 0, clear profile) and desktop browser runs (save, clear, history shows "Exited cleanly").
+- [x] Automated resource-budget regression check in CI.
+  - `scripts/check-budget.sh` builds a 5,000-game fixture, imports it into a fresh engine, and enforces peak RSS <= 24 MB, state request max <= 150 ms and idle CPU <= 1%. Local run: 5000 games indexed, import 3.56 s, peak RSS 11.22 MB, state avg 40.3 ms / max 47.0 ms, idle CPU 0.00%.
+  - `.github/workflows/ci.yml` builds the release binary and runs the script. Phone (390) and desktop (1280) browser runs against the 5,000-game fixture passed: first card visible, End key to the last card, options dialog opens, search narrows to 1 of 5000, no console errors, overflow or layout issues.
 
 Acceptance: a 5,000-game fixture imports and filters smoothly within the documented memory/CPU budget.

@@ -108,6 +108,42 @@ pub struct RunningGame {
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LaunchProfile {
+    #[serde(default)]
+    pub args: Vec<String>,
+    #[serde(default)]
+    pub env: BTreeMap<String, String>,
+    #[serde(default)]
+    pub working_dir: Option<PathBuf>,
+    #[serde(default)]
+    pub proton: Option<PathBuf>,
+}
+
+impl LaunchProfile {
+    pub fn is_empty(&self) -> bool {
+        self.args.is_empty()
+            && self.env.is_empty()
+            && self.working_dir.is_none()
+            && self.proton.is_none()
+    }
+}
+
+#[derive(Clone, Debug, Serialize, Deserialize, PartialEq, Eq)]
+pub struct LaunchRecord {
+    pub game_id: String,
+    pub title: String,
+    pub pid: u32,
+    pub started_at: u64,
+    pub ended_at: u64,
+    #[serde(default)]
+    pub exit_code: Option<i32>,
+    #[serde(default)]
+    pub success: bool,
+}
+
+pub const MAX_HISTORY: usize = 60;
+
+#[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]
 pub struct Config {
     #[serde(default)]
     pub custom_roots: Vec<PathBuf>,
@@ -115,6 +151,10 @@ pub struct Config {
     pub overrides: BTreeMap<String, PathBuf>,
     #[serde(default)]
     pub hidden_ids: Vec<String>,
+    #[serde(default)]
+    pub profiles: BTreeMap<String, LaunchProfile>,
+    #[serde(default)]
+    pub history: Vec<LaunchRecord>,
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize, PartialEq, Eq)]

@@ -71,6 +71,9 @@
     version: 'v1.0.0',
     platform: '',
     supportedStores: [],
+    profiles: {},
+    history: [],
+    rescanBusy: false,
     filter: 'all',
     sort: 'name-asc',
     query: '',
@@ -103,6 +106,10 @@
       confirmRemove: false,
       removing: false,
       removeError: '',
+      profileDirty: false,
+      profileBusy: false,
+      profileError: '',
+      profileSuccess: '',
     },
   };
 
@@ -168,11 +175,23 @@
     gameLaunchButton: $('game-launch-button'),
     gameLaunchLabel: $('game-launch-label'),
     gameLaunchNote: $('game-launch-note'),
+    rescanButton: $('rescan-button'),
+    rescanLabel: $('rescan-label'),
     overrideForm: $('override-form'),
     overrideInput: $('override-input'),
     overrideButton: $('override-button'),
     overrideError: $('override-error'),
     overrideSuccess: $('override-success'),
+    profileForm: $('profile-form'),
+    profileArgs: $('profile-args'),
+    profileEnv: $('profile-env'),
+    profileWorkdir: $('profile-workdir'),
+    profileProton: $('profile-proton'),
+    profileSaveButton: $('profile-save-button'),
+    profileClearButton: $('profile-clear-button'),
+    profileError: $('profile-error'),
+    profileSuccess: $('profile-success'),
+    gameHistory: $('game-history'),
     removeButton: $('remove-button'),
     removeConfirm: $('remove-confirm'),
     removeConfirmTitle: $('remove-confirm-title'),
@@ -212,6 +231,100 @@
 
   function plural(count, one, many) {
     return `${count} ${count === 1 ? one : many}`;
+  }
+
+  function quoteArg(value) {
+    return /[\s"']/.test(value) ? `"${value.replace(/(["\\])/g, '\\$1')}"` : value;
+  }
+
+  function formatArgs(args) {
+    return Array.isArray(args) ? args.map(quoteArg).join(' ') : '';
+  }
+
+  function parseArgs(text) {
+    const args = [];
+    let current = '';
+    let quote = null;
+    let started = false;
+    for (let index = 0; index < text.length; index += 1) {
+      const ch = text[index];
+      if (quote) {
+        if (ch === quote) {
+          quote = null;
+        } else if (ch === '\\' && quote === '"' && index + 1 < text.length) {
+          index += 1;
+          current += text[index];
+        } else {
+          current += ch;
+        }
+      } else if (ch === '"' || ch === "'") {
+        quote = ch;
+        started = true;
+      } else if (/\s/.test(ch)) {
+        if (started || current) {
+          args.push(current);
+          current = '';
+          started = false;
+        }
+      } else {
+        current += ch;
+      }
+    }
+    if (quote) return { args: [], error: 'Close the quote in the extra arguments field.' };
+    if (started || current) args.push(current);
+    if (args.length > 32) return { args: [], error: 'Keep extra arguments to 32 or fewer.' };
+    return { args, error: '' };
+  }
+
+  function formatEnv(env) {
+    if (!env || typeof env !== 'object') return '';
+    return Object.entries(env).map(([key, value]) => `${key}=${value}`).join('\n');
+  }
+
+  function parseEnv(text) {
+    const env = {};
+    let count = 0;
+    for (const raw of text.split(/\r?\n/)) {
+      const line = raw.trim();
+      if (!line) continue;
+      const eq = line.indexOf('=');
+      if (eq <= 0) return { env: {}, error: `Use NAME=value on each line. This line is missing its "=": ${line}` };
+      const key = line.slice(0, eq).trim();
+      const value = line.slice(eq + 1).trim();
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) {
+        return { env: {}, error: `${key} is not a valid variable name. Use letters, digits and underscores, starting with a letter or underscore.` };
+      }
+      if (value) {
+        env[key] = value;
+        count += 1;
+      }
+    }
+    if (count > 30) return { env: {}, error: 'Keep environment variables to 30 or fewer.' };
+    return { env, error: '' };
+  }
+
+  function formatExitWhen(seconds) {
+    const value = Number(seconds);
+    if (!Number.isFinite(value) || value <= 0) return 'Unknown time';
+    const date = new Date(value * 1000);
+    return date.toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' });
+  }
+
+  function formatExitDuration(record) {
+    const seconds = Math.max(0, Number(record.ended_at || 0) - Number(record.started_at || 0));
+    if (seconds < 60) return `${Math.max(1, Math.round(seconds))}s`;
+    const minutes = Math.floor(seconds / 60);
+    if (minutes < 60) return `${minutes}m ${Math.round(seconds % 60)}s`;
+    const hours = Math.floor(minutes / 60);
+    return `${hours}h ${minutes % 60}m`;
+  }
+
+  function exitOutcome(record) {
+    if (record.success) return { text: 'Exited cleanly', tone: 'is-ok' };
+    if (record.exit_code === null || record.exit_code === undefined) {
+      return { text: 'Ended unexpectedly', tone: 'is-bad' };
+    }
+    return { text: `Exited with code ${record.exit_code}`, tone: 'is-bad' };
   }
 
   function formatSize(bytes) {
@@ -350,6 +463,8 @@
     }
     if (typeof data.platform === 'string') state.platform = data.platform;
     if (Array.isArray(data.supported_stores)) state.supportedStores = data.supported_stores;
+    state.profiles = data.profiles && typeof data.profiles === 'object' && !Array.isArray(data.profiles) ? data.profiles : {};
+    state.history = Array.isArray(data.history) ? data.history : [];
     if (!FILTERS.some((filter) => filter.id === state.filter)) state.filter = 'all';
   }
 
@@ -559,7 +674,21 @@
     return state.filter !== 'all' || state.query.trim() !== '';
   }
 
-  function gameCardHtml(game) {
+  function titleKey(title) {
+    return String(title || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  }
+
+  function countTitles(games) {
+    const counts = new Map();
+    for (const game of games) {
+      const key = titleKey(game.title);
+      if (!key) continue;
+      counts.set(key, (counts.get(key) || 0) + 1);
+    }
+    return counts;
+  }
+
+  function gameCardHtml(game, titleCounts) {
     const store = storeKey(game.store);
     const id = escapeHtml(game.id);
     const title = escapeHtml(game.title || 'Untitled game');
@@ -587,6 +716,13 @@
     if (game.launch_kind === 'proton') {
       metaParts.push('<span class="meta-dot" aria-hidden="true">·</span>', '<span class="mode-tag">Proton runtime</span>');
     }
+    const copies = titleCounts ? titleCounts.get(titleKey(game.title)) || 0 : 0;
+    if (copies > 1) {
+      metaParts.push(
+        '<span class="meta-dot" aria-hidden="true">·</span>',
+        `<span class="dupe-tag" title="This title is in more than one library. Each copy keeps its own folder and launch path.">${copies} copies</span>`
+      );
+    }
     const requirement = needsExecutable
       ? `<p class="game-requirement">${icon('i-warning')}<span>No executable picked yet. Open options to choose the game file.</span></p>`
       : '';
@@ -608,6 +744,133 @@
       `</div>` +
       `</article>`
     );
+  }
+
+  const VIRTUAL_THRESHOLD = 120;
+  const virtual = {
+    active: false,
+    list: [],
+    titleCounts: new Map(),
+    cols: 1,
+    width: 0,
+    rowH: 0,
+    startRow: -1,
+    endRow: -1,
+    raf: 0,
+  };
+
+  function virtualColumns(grid) {
+    const template = getComputedStyle(grid).gridTemplateColumns;
+    if (!template || template === 'none') return 1;
+    const parts = template.trim().split(/\s+/).filter(Boolean);
+    return Math.max(1, parts.length);
+  }
+
+  function virtualGap(grid) {
+    const style = getComputedStyle(grid);
+    const gap = parseFloat(style.rowGap || style.gap || '');
+    return Number.isFinite(gap) ? gap : 12;
+  }
+
+  function measureVirtualRow(grid, cols, width) {
+    const probe = document.createElement('div');
+    probe.className = 'game-grid is-virtual virtual-probe';
+    probe.setAttribute('aria-hidden', 'true');
+    probe.style.position = 'absolute';
+    probe.style.left = '-10000px';
+    probe.style.top = '0';
+    probe.style.visibility = 'hidden';
+    probe.style.pointerEvents = 'none';
+    probe.style.width = `${width}px`;
+    const longTitle = 'Representative Very Long Game Title That Wraps Onto Two Lines';
+    const sample = {
+      id: 'virtual-probe',
+      title: longTitle,
+      store: 'battlenet',
+      size_bytes: 987654321000,
+      launch_kind: 'proton',
+      needs_executable: true,
+      executable: '',
+      install_dir: 'C:\\Program Files (x86)\\A Long Library Folder Name\\Another Sub Folder\\The Game',
+      args: [],
+    };
+    const counts = new Map([[titleKey(longTitle), 2]]);
+    const cards = [];
+    for (let index = 0; index < cols; index += 1) cards.push(gameCardHtml(sample, counts));
+    probe.innerHTML = `<div class="game-row" style="--virtual-cols:${cols}">${cards.join('')}</div>`;
+    document.body.appendChild(probe);
+    const row = probe.querySelector('.game-row');
+    const height = row ? Math.ceil(row.getBoundingClientRect().height) : 0;
+    probe.remove();
+    return height;
+  }
+
+  function paintVirtualWindow(force = false) {
+    const grid = els.gameGrid;
+    if (!grid || !virtual.active) return;
+    const list = virtual.list;
+    const cols = virtual.cols;
+    const rowH = virtual.rowH;
+    if (!rowH || !list.length) return;
+    const gap = virtualGap(grid);
+    const totalRows = Math.ceil(list.length / cols);
+    const scrollTop = window.scrollY || window.pageYOffset || document.documentElement.scrollTop || 0;
+    const viewportH = window.innerHeight || document.documentElement.clientHeight || 800;
+    const rect = grid.getBoundingClientRect();
+    const gridTop = rect.top + scrollTop;
+    const overscan = 3;
+    const firstVisible = Math.floor((scrollTop - gridTop) / (rowH + gap));
+    const visibleRows = Math.ceil(viewportH / (rowH + gap));
+    const startRow = Math.max(0, Math.min(totalRows - 1, firstVisible - overscan));
+    const endRow = Math.max(startRow + 1, Math.min(totalRows, firstVisible + visibleRows + overscan + 1));
+    if (!force && startRow === virtual.startRow && endRow === virtual.endRow) return;
+    virtual.startRow = startRow;
+    virtual.endRow = endRow;
+
+    let html = '';
+    if (startRow > 0) {
+      html += `<div class="virtual-spacer" aria-hidden="true" style="height:${startRow * (rowH + gap)}px"></div>`;
+    }
+    for (let row = startRow; row < endRow; row += 1) {
+      const from = row * cols;
+      const to = Math.min(list.length, from + cols);
+      const cards = [];
+      for (let index = from; index < to; index += 1) cards.push(gameCardHtml(list[index], virtual.titleCounts));
+      html += `<div class="game-row" style="--virtual-cols:${cols};height:${rowH}px;margin-bottom:${gap}px">${cards.join('')}</div>`;
+    }
+    if (endRow < totalRows) {
+      html += `<div class="virtual-spacer" aria-hidden="true" style="height:${(totalRows - endRow) * (rowH + gap)}px"></div>`;
+    }
+    grid.innerHTML = html;
+  }
+
+  function renderVirtualGrid(list, titleCounts) {
+    const grid = els.gameGrid;
+    if (!grid) return;
+    grid.classList.remove('is-virtual');
+    const cols = virtualColumns(grid);
+    const width = grid.clientWidth || Math.round(grid.getBoundingClientRect().width);
+    if (!virtual.rowH || cols !== virtual.cols || width !== virtual.width) {
+      const height = measureVirtualRow(grid, cols, width);
+      virtual.cols = cols;
+      virtual.width = width;
+      virtual.rowH = height || 150;
+    }
+    virtual.list = list;
+    virtual.titleCounts = titleCounts;
+    virtual.startRow = -1;
+    virtual.endRow = -1;
+    virtual.active = true;
+    grid.classList.add('is-virtual');
+    paintVirtualWindow(true);
+  }
+
+  function onVirtualScroll() {
+    if (!virtual.active || virtual.raf) return;
+    virtual.raf = window.requestAnimationFrame(() => {
+      virtual.raf = 0;
+      paintVirtualWindow(false);
+    });
   }
 
   function setCountLabel(text) {
@@ -682,7 +945,16 @@
       }
     } else {
       showOnly('grid');
-      if (els.gameGrid) els.gameGrid.innerHTML = list.map(gameCardHtml).join('');
+      const titleCounts = countTitles(state.games);
+      if (els.gameGrid) {
+        if (list.length > VIRTUAL_THRESHOLD) {
+          renderVirtualGrid(list, titleCounts);
+        } else {
+          virtual.active = false;
+          els.gameGrid.classList.remove('is-virtual');
+          els.gameGrid.innerHTML = list.map((game) => gameCardHtml(game, titleCounts)).join('');
+        }
+      }
     }
 
     setCountLabel(
@@ -1056,8 +1328,17 @@
       confirmRemove: false,
       removing: false,
       removeError: '',
+      profileDirty: false,
+      profileBusy: false,
+      profileError: '',
+      profileSuccess: '',
     };
     if (els.overrideInput) els.overrideInput.value = game.executable || '';
+    const profile = state.profiles[id] || {};
+    if (els.profileArgs) els.profileArgs.value = formatArgs(profile.args);
+    if (els.profileEnv) els.profileEnv.value = formatEnv(profile.env);
+    if (els.profileWorkdir) els.profileWorkdir.value = profile.working_dir || '';
+    if (els.profileProton) els.profileProton.value = profile.proton || '';
     renderGameDialog();
     if (!els.gameDialog.open) els.gameDialog.showModal();
     if (focusOverride) {
@@ -1148,6 +1429,49 @@
       }
     }
 
+    if (els.profileSaveButton) {
+      els.profileSaveButton.disabled = state.game.profileBusy;
+      els.profileSaveButton.textContent = state.game.profileBusy ? 'Saving…' : 'Save launch options';
+      els.profileSaveButton.setAttribute('aria-busy', state.game.profileBusy ? 'true' : 'false');
+    }
+    if (els.profileClearButton) els.profileClearButton.disabled = state.game.profileBusy;
+    if (els.profileError) {
+      if (state.game.profileError) {
+        els.profileError.textContent = state.game.profileError;
+        els.profileError.hidden = false;
+      } else {
+        els.profileError.textContent = '';
+        els.profileError.hidden = true;
+      }
+    }
+    if (els.profileSuccess) {
+      if (state.game.profileSuccess) {
+        els.profileSuccess.textContent = state.game.profileSuccess;
+        els.profileSuccess.hidden = false;
+      } else {
+        els.profileSuccess.textContent = '';
+        els.profileSuccess.hidden = true;
+      }
+    }
+    if (els.gameHistory) {
+      const entries = state.history
+        .filter((item) => item.game_id === game.id)
+        .slice()
+        .reverse()
+        .slice(0, 5);
+      if (!entries.length) {
+        els.gameHistory.innerHTML =
+          '<li class="history-item">No launches recorded yet. Start the game and how the run ends will show up here.</li>';
+      } else {
+        els.gameHistory.innerHTML = entries
+          .map((item) => {
+            const outcome = exitOutcome(item);
+            return `<li class="history-item"><span>${escapeHtml(formatExitWhen(item.ended_at))}</span><span class="history-outcome ${outcome.tone}">${escapeHtml(outcome.text)}</span><span class="history-duration">${escapeHtml(formatExitDuration(item))}</span></li>`;
+          })
+          .join('');
+      }
+    }
+
     if (els.removeConfirm) els.removeConfirm.hidden = !state.game.confirmRemove;
     if (els.removeConfirmTitle) els.removeConfirmTitle.textContent = game.title || 'this game';
     if (els.removeButton) els.removeButton.disabled = state.game.confirmRemove || state.game.removing;
@@ -1169,6 +1493,109 @@
       const source = game.source || storeLabel(store);
       const appPart = game.app_id ? ` · App ${game.app_id}` : '';
       els.gameFootNote.textContent = `Source: ${source}${appPart}. Ruster only launches files that are already on this computer.`;
+    }
+  }
+
+  function profileIsEmpty(profile) {
+    return (
+      !profile ||
+      ((!profile.args || profile.args.length === 0) &&
+        (!profile.env || Object.keys(profile.env).length === 0) &&
+        !profile.working_dir &&
+        !profile.proton)
+    );
+  }
+
+  async function submitProfile() {
+    const game = currentGame();
+    if (!game || state.game.profileBusy) return;
+    const argsParsed = parseArgs(els.profileArgs ? els.profileArgs.value : '');
+    if (argsParsed.error) {
+      state.game.profileError = argsParsed.error;
+      state.game.profileSuccess = '';
+      renderGameDialog();
+      if (els.profileArgs) els.profileArgs.focus();
+      return;
+    }
+    const envParsed = parseEnv(els.profileEnv ? els.profileEnv.value : '');
+    if (envParsed.error) {
+      state.game.profileError = envParsed.error;
+      state.game.profileSuccess = '';
+      renderGameDialog();
+      if (els.profileEnv) els.profileEnv.focus();
+      return;
+    }
+    const body = {
+      id: game.id,
+      args: argsParsed.args,
+      env: envParsed.env,
+      working_dir: els.profileWorkdir ? els.profileWorkdir.value.trim() : '',
+      proton: els.profileProton ? els.profileProton.value.trim() : '',
+    };
+    state.game.profileBusy = true;
+    state.game.profileError = '';
+    state.game.profileSuccess = '';
+    renderGameDialog();
+    try {
+      const data = await api('/api/profile', { method: 'POST', body });
+      const saved = data.profile || {};
+      if (profileIsEmpty(saved)) {
+        delete state.profiles[game.id];
+      } else {
+        state.profiles[game.id] = saved;
+      }
+      state.game.profileBusy = false;
+      state.game.profileDirty = false;
+      if (els.profileArgs) els.profileArgs.value = formatArgs(saved.args);
+      if (els.profileEnv) els.profileEnv.value = formatEnv(saved.env);
+      if (els.profileWorkdir) els.profileWorkdir.value = saved.working_dir || '';
+      if (els.profileProton) els.profileProton.value = saved.proton || '';
+      state.game.profileSuccess = data.message || 'Launch options saved.';
+      renderAll();
+      showToast(data.message || 'Launch options saved.', 'success');
+    } catch (err) {
+      state.game.profileBusy = false;
+      state.game.profileError = err.message || 'Those launch options could not be saved. Check the values and try again.';
+      renderAll();
+    }
+  }
+
+  async function clearProfile() {
+    const game = currentGame();
+    if (!game || state.game.profileBusy) return;
+    const hasInput =
+      Boolean(state.profiles[game.id]) ||
+      (els.profileArgs && els.profileArgs.value.trim() !== '') ||
+      (els.profileEnv && els.profileEnv.value.trim() !== '') ||
+      (els.profileWorkdir && els.profileWorkdir.value.trim() !== '') ||
+      (els.profileProton && els.profileProton.value.trim() !== '');
+    if (!hasInput) {
+      state.game.profileError = '';
+      state.game.profileSuccess = '';
+      state.game.profileDirty = false;
+      renderGameDialog();
+      return;
+    }
+    state.game.profileBusy = true;
+    state.game.profileError = '';
+    state.game.profileSuccess = '';
+    renderGameDialog();
+    try {
+      const data = await api('/api/profile', { method: 'POST', body: { id: game.id } });
+      delete state.profiles[game.id];
+      state.game.profileBusy = false;
+      state.game.profileDirty = false;
+      if (els.profileArgs) els.profileArgs.value = '';
+      if (els.profileEnv) els.profileEnv.value = '';
+      if (els.profileWorkdir) els.profileWorkdir.value = '';
+      if (els.profileProton) els.profileProton.value = '';
+      state.game.profileSuccess = data.message || 'Launch options cleared.';
+      renderAll();
+      showToast(data.message || 'Launch options cleared.', 'info');
+    } catch (err) {
+      state.game.profileBusy = false;
+      state.game.profileError = err.message || 'Those launch options could not be cleared. Try again.';
+      renderAll();
     }
   }
 
@@ -1302,12 +1729,36 @@
     }, TOAST_MS);
   }
 
+  function renderRescan() {
+    if (!els.rescanButton) return;
+    els.rescanButton.disabled = state.rescanBusy || !state.loaded;
+    els.rescanButton.setAttribute('aria-busy', state.rescanBusy ? 'true' : 'false');
+    if (els.rescanLabel) els.rescanLabel.textContent = state.rescanBusy ? 'Rescanning…' : 'Rescan';
+  }
+
+  async function rescanLibrary() {
+    if (state.rescanBusy || !state.loaded) return;
+    state.rescanBusy = true;
+    renderRescan();
+    try {
+      const data = await api('/api/rescan', { method: 'POST', body: {} });
+      state.rescanBusy = false;
+      showToast(data.message || 'Rescan finished.', 'success');
+      await loadState({ silent: true });
+    } catch (err) {
+      state.rescanBusy = false;
+      showToast(err.message || 'The library could not be rescanned. Try again.', 'error');
+    }
+    renderRescan();
+  }
+
   function renderAll() {
     renderFilters();
     renderSources();
     renderWarnings();
     renderLibrary();
     renderStats();
+    renderRescan();
     if (els.railVersion) els.railVersion.textContent = state.version;
     if (els.footerVersion) els.footerVersion.textContent = state.version;
     if (els.importDialog && els.importDialog.open) renderImportDialog();
@@ -1475,6 +1926,31 @@
         submitOverride();
       });
     }
+    if (els.profileForm) {
+      els.profileForm.addEventListener('submit', (event) => {
+        event.preventDefault();
+        submitProfile();
+      });
+      els.profileForm.addEventListener('input', () => {
+        state.game.profileDirty = true;
+        if (state.game.profileError) {
+          state.game.profileError = '';
+          if (els.profileError) {
+            els.profileError.textContent = '';
+            els.profileError.hidden = true;
+          }
+        }
+        if (state.game.profileSuccess) {
+          state.game.profileSuccess = '';
+          if (els.profileSuccess) {
+            els.profileSuccess.textContent = '';
+            els.profileSuccess.hidden = true;
+          }
+        }
+      });
+    }
+    if (els.profileClearButton) els.profileClearButton.addEventListener('click', clearProfile);
+    if (els.rescanButton) els.rescanButton.addEventListener('click', rescanLibrary);
     if (els.overrideInput) {
       els.overrideInput.addEventListener('input', () => {
         state.game.inputDirty = true;
@@ -1531,6 +2007,15 @@
 
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'visible' && state.loaded) refreshStats();
+    });
+    window.addEventListener('scroll', onVirtualScroll, { passive: true });
+    let resizeRaf = 0;
+    window.addEventListener('resize', () => {
+      if (resizeRaf) return;
+      resizeRaf = window.requestAnimationFrame(() => {
+        resizeRaf = 0;
+        if (state.loaded && virtual.active) renderLibrary();
+      });
     });
     window.addEventListener('pagehide', stopStats);
   }

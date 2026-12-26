@@ -258,4 +258,43 @@ mod tests {
         assert!(library.warnings.iter().any(|warning| warning.contains("no longer available")));
         let _ = fs::remove_dir_all(&home);
     }
+
+    #[test]
+    fn same_title_in_two_libraries_keeps_each_copy_with_its_own_path() {
+        let home = temp_home("dupes");
+        let steam = home.join(".steam/steam");
+        let steam_copy = steam.join("steamapps/common/Portal");
+        make_runnable(&steam_copy.join("portal.sh"), "#!/bin/sh\nexit 0\n");
+        write(
+            &steam.join("steamapps/appmanifest_10.acf"),
+            "\"AppState\"\n{\n \"appid\" \"10\"\n \"name\" \"Portal\"\n \"installdir\" \"Portal\"\n \"SizeOnDisk\" \"12\"\n}\n",
+        );
+
+        let added = home.join("Other Launcher");
+        let local_copy = added.join("Portal");
+        make_runnable(&local_copy.join("Portal.sh"), "#!/bin/sh\nexit 0\n");
+
+        let mut config = Config::default();
+        config.custom_roots.push(added);
+        let mut env = ScanEnv::for_home(&home);
+        env.xdg_config_home = Some(home.join("no-heroic"));
+        let library = import_library(&config, &env);
+
+        let portals: Vec<_> = library.games.iter().filter(|game| game.title == "Portal").collect();
+        assert_eq!(
+            portals.len(),
+            2,
+            "games were: {:?}",
+            library
+                .games
+                .iter()
+                .map(|game| (&game.title, &game.id))
+                .collect::<Vec<_>>()
+        );
+        assert_ne!(portals[0].id, portals[1].id);
+        assert_ne!(portals[0].install_dir, portals[1].install_dir);
+        assert_ne!(portals[0].store, portals[1].store);
+        assert_eq!(library.games.len(), 2);
+        let _ = fs::remove_dir_all(&home);
+    }
 }

@@ -26,6 +26,10 @@ Ruster is an open-source game launcher written in Rust. It scans the game librar
 - **Direct launch.** Ruster resolves the executable from your override, the store metadata, or the scanner match, checks that it still exists, and spawns it directly from disk without opening a storefront client. If a launch fails, you get a clear error instead of a silent no-op.
 - **Proton direct runtime on Linux.** Windows `.exe` games on Linux are started with a Proton runtime found on disk (for example, one installed in Steam) using `proton run` with a private `STEAM_COMPAT_DATA_PATH` per game. Proton is used only as a runtime; the Steam client is not started.
 - **Executable override.** If the detected executable is wrong or missing, pick another one inside the game's install folder. Your choice is saved and survives re-imports.
+- **Launch options per game.** The options dialog on each game can add extra arguments, environment variables, a different working folder, and (for Proton games) a specific Proton runtime. Values are checked before saving; leave everything empty to use the defaults.
+- **Launch history.** When a game Ruster started exits, its exit code and run length are kept and shown under **Recent exits** in the game's options dialog.
+- **Rescan.** **Rescan** in the library header re-reads all launcher folders and reports how many games were added, removed or updated, without touching overrides, hidden games or launch options.
+- **Large libraries.** Libraries over 120 games draw only the cards in view, so a 5,000-game index scrolls and searches quickly. When two libraries contain the same title, both copies stay in the list with their own paths and a "2 copies" tag.
 - **Remove from index without touching files.** Hiding a game removes it from Ruster's index only; nothing on disk is deleted or moved. Hidden entries are tracked in config and can be restored.
 - **Native window or browser fallback.** The desktop build opens a native window (WebKitGTK on Linux). If the window cannot be created, or when using the portable build, Ruster opens your default browser. `--no-window` and `--no-open` disable either path.
 - **Loopback-only API.** The dashboard and its JSON API are served on `127.0.0.1` only; nothing is exposed to the network.
@@ -134,16 +138,17 @@ Run the checks from the repository root:
 ```bash
 cargo test                              # unit and integration tests
 node --check web/app.js                 # frontend syntax check (Node required for this check only)
-bash -n scripts/package-release.sh scripts/package-macos.sh scripts/check-idle.sh
+bash -n scripts/package-release.sh scripts/package-macos.sh scripts/check-idle.sh scripts/check-budget.sh
 ```
 
 Additional development helpers:
 
 - `scripts/check-idle.sh [PID]` — on Linux, samples a running Ruster process (default: the newest `target/release/ruster`) and prints average and peak RSS, CPU seconds used, idle CPU percentage, and elapsed seconds.
+- `scripts/check-budget.sh [binary]` — on Linux, builds a 5,000-game folder fixture, imports it into a fresh engine and fails if peak RSS, state request time or idle CPU exceed the ceilings (24 MB, 150 ms, 1%; override with `RUSTER_RSS_BUDGET_MB`, `RUSTER_STATE_BUDGET_MS`, `RUSTER_IDLE_CPU_BUDGET`). Prints the measured values.
 - `scripts/package-release.sh [--no-native]` — builds the Linux release binaries, stages them with `README.md`, `LICENSE`, and the bundled font license, and writes `.tar.gz`, `.zip`, and `SHA256SUMS` under `dist/`.
 - `scripts/package-windows.ps1 [-SkipInstaller] [-SkipSign]` — on Windows, builds with `native-window`, writes the portable zip, builds the Inno Setup installer when `ISCC.exe` is available, signs when the certificate variables are set, and writes `SHA256SUMS-windows.txt` under `dist/`.
 - `scripts/package-macos.sh [--universal]` — on macOS, builds `Ruster.app` (universal when `--universal` is passed), signs it (Developer ID when configured, otherwise ad-hoc), writes the `.dmg` and `.tar.gz`, and records `SHA256SUMS-macos.txt` under `dist/`.
-- `.github/workflows/ci.yml` runs `cargo test --locked`, the frontend syntax check, and `cargo check --locked --features native-window` on Linux, Windows, and macOS.
+- `.github/workflows/ci.yml` runs `cargo test --locked`, the frontend syntax check, the 5,000-game budget check, and `cargo check --locked --features native-window` on Linux, Windows, and macOS.
 - `.github/workflows/release.yml` runs on `v*` tags (or manually) to build and attach Linux, Windows, and macOS files to the GitHub release.
 
 Performance figures are not hard-coded in this README. Measure idle RSS and CPU on your own machine with `scripts/check-idle.sh`; published release numbers come from that script and are recorded in the release notes.

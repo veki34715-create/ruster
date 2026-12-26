@@ -1,4 +1,4 @@
-use crate::model::{unix_now, Game, LaunchKind, RunningGame};
+use crate::model::{unix_now, Game, LaunchKind, LaunchProfile, LaunchRecord, RunningGame};
 use std::collections::HashMap;
 use std::fmt;
 use std::fs;
@@ -71,6 +71,7 @@ struct RunningEntry {
 pub struct Launcher {
     env: LaunchEnv,
     children: HashMap<String, RunningEntry>,
+    exits: Vec<LaunchRecord>,
 }
 
 impl Launcher {
@@ -78,10 +79,15 @@ impl Launcher {
         Self {
             env,
             children: HashMap::new(),
+            exits: Vec::new(),
         }
     }
 
-    pub fn launch(&mut self, game: &Game) -> Result<RunningGame, LaunchError> {
+    pub fn take_exits(&mut self) -> Vec<LaunchRecord> {
+        std::mem::take(&mut self.exits)
+    }
+
+    pub fn launch(&mut self, game: &Game, profile: &LaunchProfile) -> Result<RunningGame, LaunchError> {
         self.refresh();
         if self.children.contains_key(&game.id) {
             return Err(LaunchError::new(
@@ -114,8 +120,8 @@ impl Launcher {
         }
 
         let command = match game.launch_kind {
-            LaunchKind::Direct => self.build_direct_command(game)?,
-            LaunchKind::Proton => self.build_proton_command(game)?,
+            LaunchKind::Direct => self.build_direct_command(game, profile)?,
+            LaunchKind::Proton => self.build_proton_command(game, profile)?,
         };
 
         let mut command = command;
@@ -133,6 +139,7 @@ impl Launcher {
 
         match child.try_wait() {
             Ok(Some(status)) => {
+                self.exits.push(exit_record(&info, status.code(), status.success()));
                 if status.success() {
                     info.running = false;
                     return Ok(info);
@@ -162,16 +169,19 @@ impl Launcher {
     }
 
     pub fn refresh(&mut self) -> Vec<RunningGame> {
-        let exited: Vec<String> = self
+        let finished: Vec<(String, Option<i32>, bool)> = self
             .children
             .iter_mut()
             .filter_map(|(id, entry)| match entry.child.try_wait() {
-                Ok(Some(_)) | Err(_) => Some(id.clone()),
+                Ok(Some(status)) => Some((id.clone(), status.code(), status.success())),
+                Err(_) => Some((id.clone(), None, false)),
                 Ok(None) => None,
             })
             .collect();
-        for id in exited {
-            self.children.remove(&id);
+        for (id, exit_code, success) in finished {
+            if let Some(entry) = self.children.remove(&id) {
+                self.exits.push(exit_record(&entry.info, exit_code, success));
+            }
         }
         let mut active: Vec<RunningGame> = self
             .children
@@ -194,7 +204,7 @@ impl Launcher {
         self.refresh()
     }
 
-    fn build_direct_command(&self, game: &Game) -> Result<Command, LaunchError> {
+    fn build_direct_command(&self, game: &Game, profile: &LaunchProfile) -> Result<Command, LaunchError> {
         #[cfg(unix)]
         {
             let is_exe = game
@@ -214,13 +224,18 @@ impl Launcher {
                 ));
             }
         }
+        let workdir = working_dir_for(game, profile)?;
         let mut command = Command::new(&game.executable);
         command
             .args(&game.args)
-            .current_dir(&game.install_dir)
+            .args(&profile.args)
+            .current_dir(workdir)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null());
+        for (key, value) in &profile.env {
+            command.env(key, value);
+        }
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
@@ -230,13 +245,30 @@ impl Launcher {
         Ok(command)
     }
 
-    fn build_proton_command(&self, game: &Game) -> Result<Command, LaunchError> {
-        let (proton, proton_root) = self.find_proton().ok_or_else(|| {
-            LaunchError::new(
-                "proton_missing",
-                "Proton is required to run Windows games on Linux, but no Proton runtime was found. Install Proton in Steam (it is only used as a runtime) or choose a native game executable.",
-            )
-        })?;
+    fn build_proton_command(&self, game: &Game, profile: &LaunchProfile) -> Result<Command, LaunchError> {
+        let workdir = working_dir_for(game, profile)?;
+        let (proton, proton_root) = match profile.proton.as_deref() {
+            Some(path) if path.is_file() => (
+                path.to_path_buf(),
+                root_for_proton(path).or_else(|| self.env.steam_roots.first().cloned()),
+            ),
+            Some(path) => {
+                return Err(LaunchError::new(
+                    "proton_missing",
+                    format!(
+                        "The Proton runtime set for {} was not found at {}. Update the launch options or clear the Proton path.",
+                        game.title,
+                        path.display()
+                    ),
+                ));
+            }
+            None => self.find_proton().ok_or_else(|| {
+                LaunchError::new(
+                    "proton_missing",
+                    "Proton is required to run Windows games on Linux, but no Proton runtime was found. Install Proton in Steam (it is only used as a runtime) or choose a native game executable.",
+                )
+            })?,
+        };
 
         let compat_base = self
             .env
@@ -264,7 +296,8 @@ impl Launcher {
             .arg("run")
             .arg(&game.executable)
             .args(&game.args)
-            .current_dir(&game.install_dir)
+            .args(&profile.args)
+            .current_dir(workdir)
             .stdin(Stdio::null())
             .stdout(Stdio::null())
             .stderr(Stdio::null())
@@ -273,6 +306,9 @@ impl Launcher {
         if let Some(app_id) = game.app_id.as_deref().filter(|id| !id.is_empty()) {
             command.env("SteamAppId", app_id);
             command.env("SteamGameId", app_id);
+        }
+        for (key, value) in &profile.env {
+            command.env(key, value);
         }
         Ok(command)
     }
@@ -330,6 +366,38 @@ impl Launcher {
             }
         }
         pick(&executable_non_empty).or_else(|| pick(&any))
+    }
+}
+
+fn working_dir_for<'a>(game: &'a Game, profile: &'a LaunchProfile) -> Result<&'a Path, LaunchError> {
+    match profile.working_dir.as_deref() {
+        Some(dir) => {
+            if dir.is_dir() {
+                Ok(dir)
+            } else {
+                Err(LaunchError::new(
+                    "working_dir_missing",
+                    format!(
+                        "The working folder set for {} was not found at {}. Update the launch options or clear the working folder.",
+                        game.title,
+                        dir.display()
+                    ),
+                ))
+            }
+        }
+        None => Ok(game.install_dir.as_path()),
+    }
+}
+
+fn exit_record(info: &RunningGame, exit_code: Option<i32>, success: bool) -> LaunchRecord {
+    LaunchRecord {
+        game_id: info.game_id.clone(),
+        title: info.title.clone(),
+        pid: info.pid,
+        started_at: info.started_at,
+        ended_at: unix_now(),
+        exit_code,
+        success,
     }
 }
 
@@ -500,7 +568,7 @@ mod tests {
         let game = game_for("local-direct", &install, &script, LaunchKind::Direct);
         let mut launcher = Launcher::new(LaunchEnv::default());
 
-        let running = launcher.launch(&game).unwrap();
+        let running = launcher.launch(&game, &LaunchProfile::default()).unwrap();
         assert!(running.running);
         assert!(running.pid > 0);
         assert_eq!(running.game_id, game.id);
@@ -515,7 +583,7 @@ mod tests {
         assert_eq!(active[0].game_id, game.id);
         assert!(active[0].running);
 
-        let err = launcher.launch(&game).unwrap_err();
+        let err = launcher.launch(&game, &LaunchProfile::default()).unwrap_err();
         assert_eq!(err.code, "already_running");
         assert_eq!(err.message, "Fixture Game is already running.");
 
@@ -532,19 +600,19 @@ mod tests {
 
         let mut launcher = Launcher::new(LaunchEnv::default());
         let game = game_for("local-missing", &install, &missing, LaunchKind::Direct);
-        let err = launcher.launch(&game).unwrap_err();
+        let err = launcher.launch(&game, &LaunchProfile::default()).unwrap_err();
         assert_eq!(err.code, "missing_executable");
         assert!(err.message.contains("was not found at"));
 
         let no_exe = game_for("local-noexe", &install, Path::new(""), LaunchKind::Direct);
-        let err = launcher.launch(&no_exe).unwrap_err();
+        let err = launcher.launch(&no_exe, &LaunchProfile::default()).unwrap_err();
         assert_eq!(err.code, "missing_executable");
         assert!(err.message.contains("No executable is set"));
 
         let mut needs = game.clone();
         needs.id = "local-needs".into();
         needs.needs_executable = true;
-        let err = launcher.launch(&needs).unwrap_err();
+        let err = launcher.launch(&needs, &LaunchProfile::default()).unwrap_err();
         assert_eq!(err.code, "missing_executable");
         assert!(err.message.contains("No executable is set"));
 
@@ -565,7 +633,7 @@ mod tests {
 
         let game = game_for("local-nonexec", &install, &script, LaunchKind::Direct);
         let mut launcher = Launcher::new(LaunchEnv::default());
-        let err = launcher.launch(&game).unwrap_err();
+        let err = launcher.launch(&game, &LaunchProfile::default()).unwrap_err();
         assert_eq!(err.code, "not_executable");
         assert!(err.message.contains("chmod +x"));
         let _ = fs::remove_dir_all(&dir);
@@ -602,7 +670,7 @@ mod tests {
             compat_data_root: Some(compat_root.clone()),
         };
         let mut launcher = Launcher::new(env);
-        let running = launcher.launch(&game).unwrap();
+        let running = launcher.launch(&game, &LaunchProfile::default()).unwrap();
         assert!(running.running);
         assert!(running.pid > 0);
 
@@ -628,6 +696,101 @@ mod tests {
         assert!(contents.contains("game:620"), "marker was:\n{contents}");
 
         wait_until_not_running(&mut launcher, Duration::from_secs(10));
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn direct_profile_adds_args_env_and_working_dir() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let dir = temp_dir("profile");
+        let install = dir.join("game");
+        let alt = dir.join("alt-workdir");
+        fs::create_dir_all(&install).unwrap();
+        fs::create_dir_all(&alt).unwrap();
+        let marker = dir.join("profile.marker");
+        let script = install.join("run.sh");
+        let body = format!(
+            "#!/bin/sh\n{{\nprintf 'args:%s\\n' \"$*\"\nprintf 'greeting:%s\\n' \"$RUSTER_TEST_GREETING\"\nprintf 'pwd:%s\\n' \"$PWD\"\n}} > '{}'\nsleep 1\n",
+            marker.display()
+        );
+        fs::write(&script, body).unwrap();
+        fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+
+        let game = game_for("local-profile", &install, &script, LaunchKind::Direct);
+        let mut profile = LaunchProfile::default();
+        profile.args = vec!["--level".into(), "harbor lights".into()];
+        profile
+            .env
+            .insert("RUSTER_TEST_GREETING".into(), "hello".into());
+        profile.working_dir = Some(alt.clone());
+
+        let mut launcher = Launcher::new(LaunchEnv::default());
+        launcher.launch(&game, &profile).unwrap();
+        assert!(
+            wait_for_file(&marker, Duration::from_secs(10)),
+            "profile launch did not write its marker in time"
+        );
+        let contents = fs::read_to_string(&marker).unwrap();
+        assert!(
+            contents.contains("args:--level harbor lights"),
+            "marker was:\n{contents}"
+        );
+        assert!(contents.contains("greeting:hello"), "marker was:\n{contents}");
+        assert!(
+            contents.contains(&format!("pwd:{}", alt.display())),
+            "marker was:\n{contents}"
+        );
+
+        wait_until_not_running(&mut launcher, Duration::from_secs(10));
+        let exits = launcher.take_exits();
+        assert_eq!(exits.len(), 1);
+        assert_eq!(exits[0].game_id, "local-profile");
+        assert_eq!(exits[0].title, "Fixture Game");
+        assert_eq!(exits[0].exit_code, Some(0));
+        assert!(exits[0].success);
+        assert!(exits[0].ended_at >= exits[0].started_at);
+        assert!(exits[0].pid > 0);
+        assert!(launcher.take_exits().is_empty());
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn missing_working_dir_and_proton_override_are_rejected() {
+        let dir = temp_dir("badprofile");
+        let install = dir.join("game");
+        fs::create_dir_all(&install).unwrap();
+        let script = install.join("run.sh");
+        fs::write(&script, b"#!/bin/sh\nexit 0\n").unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            fs::set_permissions(&script, fs::Permissions::from_mode(0o755)).unwrap();
+        }
+        let game = game_for("local-badprofile", &install, &script, LaunchKind::Direct);
+        let mut launcher = Launcher::new(LaunchEnv::default());
+        let mut profile = LaunchProfile::default();
+        profile.working_dir = Some(install.join("missing-folder"));
+        let err = launcher.launch(&game, &profile).unwrap_err();
+        assert_eq!(err.code, "working_dir_missing");
+        assert!(err.message.contains("was not found at"));
+        assert!(launcher.take_exits().is_empty());
+
+        let exe = install.join("Game.exe");
+        fs::write(&exe, b"MZfake").unwrap();
+        let mut proton_game = game_for("steam-proton-bad", &install, &exe, LaunchKind::Proton);
+        proton_game.app_id = Some("620".into());
+        let mut launcher = Launcher::new(LaunchEnv::default());
+        let mut proton_profile = LaunchProfile::default();
+        proton_profile.proton = Some(dir.join("no-such-proton"));
+        let err = launcher.launch(&proton_game, &proton_profile).unwrap_err();
+        assert_eq!(err.code, "proton_missing");
+        assert!(
+            err.message.contains("Proton runtime set for"),
+            "message was: {}",
+            err.message
+        );
         let _ = fs::remove_dir_all(&dir);
     }
 }
