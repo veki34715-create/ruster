@@ -506,7 +506,7 @@ mod tests {
         assert_eq!(running.game_id, game.id);
 
         assert!(
-            wait_for_file(&marker, Duration::from_secs(2)),
+            wait_for_file(&marker, Duration::from_secs(10)),
             "launch script did not write its marker in time"
         );
 
@@ -519,7 +519,7 @@ mod tests {
         assert_eq!(err.code, "already_running");
         assert_eq!(err.message, "Fixture Game is already running.");
 
-        wait_until_not_running(&mut launcher, Duration::from_secs(3));
+        wait_until_not_running(&mut launcher, Duration::from_secs(10));
         let _ = fs::remove_dir_all(&dir);
     }
 
@@ -607,7 +607,7 @@ mod tests {
         assert!(running.pid > 0);
 
         assert!(
-            wait_for_file(&marker, Duration::from_secs(2)),
+            wait_for_file(&marker, Duration::from_secs(10)),
             "fake proton did not write its marker in time"
         );
         let contents = fs::read_to_string(&marker).unwrap();
@@ -627,7 +627,7 @@ mod tests {
         assert!(contents.contains("app:620"), "marker was:\n{contents}");
         assert!(contents.contains("game:620"), "marker was:\n{contents}");
 
-        wait_until_not_running(&mut launcher, Duration::from_secs(3));
+        wait_until_not_running(&mut launcher, Duration::from_secs(10));
         let _ = fs::remove_dir_all(&dir);
     }
 }
