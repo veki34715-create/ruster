@@ -48,6 +48,7 @@ Goal: a player can open Ruster, import installed games, and launch one directly 
 - [x] Attach `ruster-1.0.0-linux-x86_64.tar.gz` (429,916 bytes, SHA-256 `6e754af2db449991c6e4a79dadab65046c1c155b93a571e3de555679d714b43d`) to the release.
 - [x] Attach the extra copies `ruster-1.0.0-linux-x86_64.zip` (431,085 bytes, SHA-256 `c3cab7992e1942de87fb64fac27a1c29c18c9322e25f8ae30872eb905ff5eac1`) and `SHA256SUMS` (195 bytes) from `dist/` to the release. Both archives check out against the uploaded checksum file; the release now carries the tar.gz, the zip and `SHA256SUMS`.
 - [x] Push the current `main` (through commit `237a9cb`, Phase 2 and Phase 3) to GitHub `main`. The `v1.0.0` tag still points at commit `496633f`, so the 1.0.0 downloads contain the Phase 1 build only; the later scanners, import preview and launch options are on `main` and not yet in a published release.
+- [ ] Publish release `v1.1.0` from `main` with the release builds for Linux, Windows and macOS (version bumped to 1.1.0 in `Cargo.toml`, `Cargo.lock`, `web/app.js` and `web/index.html`).
 
 Acceptance: the dashboard opens with zero games and a clear import path; importing a fixture library adds games; pressing Launch starts the game's executable directly and shows a success/running state; a failed or missing executable shows a clear error with a way to choose the executable.
 
