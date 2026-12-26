@@ -1,0 +1,12 @@
+{
+  "name": "ruster",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Development entry points for the Rust Ruster launcher. No Node dependencies are required at runtime.",
+  "scripts": {
+    "dev": "cargo run --release -- --no-window --no-open --port ${PORT:-3000}",
+    "start": "cargo run --release -- --no-window --no-open --port ${PORT:-3000}",
+    "build": "cargo build --release",
+    "test": "cargo test"
+  }
+}

@@ -1,0 +1,66 @@
+# Ruster — build plan
+
+## Goal and users
+Ruster is a fast, low-overhead game launcher for players whose games are spread across several storefronts. It finds installed games, indexes them in one compact dashboard, and starts each game's executable straight from its install folder. It never starts Steam, Epic Games Launcher, GOG Galaxy, or another store client just to boot a game.
+
+Phase 1 is working when a player can press **Import libraries**, review and add games found in their launcher folders, and press **Launch** on a game and see the game process start directly from its install directory. The dashboard must remain useful when no games are found, explain failures plainly, and stay small at idle.
+
+## Scope
+In Phase 1:
+- Automatic discovery for Steam, Epic Games (Windows manifests and Heroic), GOG (Heroic and `goggame-*.info` folders), and any folder the player adds.
+- One-click import, re-scan, game filtering/search/sort, manual executable override, hiding a game from the index without deleting files, and direct launch.
+- Launching Windows games on Linux through an installed Proton runtime invoked directly; native binaries run directly on their own platform.
+- Signal Deck dashboard in a native Rust window (`wry`) or, when built without the native feature / with `--no-window`, in the local browser.
+- Isolated local HTTP API, persisted config/library, error/loading/empty/success states, unit and integration tests, measured idle resource usage, Linux release archive, GitHub `v1.0.0` release.
+
+Not in Phase 1 (planned in later phases, not silently dropped):
+- First-class scanners for itch.io, EA App, Ubisoft Connect, Battle.net, Lutris, and Xbox/Game Pass. Any of these can still be imported through **Add game folder** in Phase 1 and launched if an executable is found or chosen manually.
+- Windows and macOS installers built and signed on those systems, automatic updates, cloud sync, store accounts, anti-cheat workarounds, or DRM bypass. Ruster launches installed executables only; it does not remove store DRM or anti-cheat requirements.
+
+## Architecture
+- **Language/runtime:** Rust 2021, one small synchronous binary. Core dependencies are `serde` and `serde_json` only; no async runtime, no web framework, no database, no frontend build step. Native window is an optional `native-window` feature using `wry` + `tao`.
+- **Modules:** `model` (shared types), `store` (config + library persistence), `scan` (Steam, Epic, GOG, folder discovery, executable scoring), `launcher` (direct process spawn + running-process tracking), `runtime` (RSS/CPU readings), `server` (loopback HTTP API and embedded asset serving), `window` (optional native window).
+- **Frontend:** hand-written HTML/CSS/JS embedded with `include_str!` under `web/`, following the Signal Deck tokens: `#F4F5F7` canvas, `#14171C` ink, `#0E1116` headings, `#1F6FEB` accent, sans type, 10px radius. No external fonts, CDNs, images, or analytics.
+- **Data:** `config.json` (custom folders, executable overrides, hidden game ids) and `library.json` (last imported games and roots). Location: `$RUSTER_HOME` if set, else the platform config directory (`~/.config/ruster` on Linux, `%APPDATA%/ruster` on Windows, `~/Library/Application Support/ruster` on macOS).
+- **Game identity:** stable FNV-1a id from store + store app id, or absolute install path for local games. Each game stores title, store, install dir, executable, args, optional Proton requirement, size, and discovery source.
+- **API (loopback only):** `GET /api/state`, `POST /api/import`, `POST /api/roots`, `POST /api/launch`, `POST /api/override`, `POST /api/remove`, `GET /api/stats`, plus `GET /healthz`. Mutating requests require a same-origin `Origin` when the header is present; `Host` must be loopback.
+- **Launch contract:** resolve executable from override, store metadata, or scanner match; validate it still exists; spawn it with `std::process::Command` and `current_dir` set to the install folder. Never invoke a store client or a store URI. For Windows PE files on Linux, invoke `Proton run <exe>` with `STEAM_COMPAT_DATA_PATH` and `STEAM_COMPAT_CLIENT_INSTALL_PATH`; return a clear error if no Proton runtime is found.
+- **Storage/hosting:** no server component beyond the local process. GitHub repo `veki34715-create/ruster` holds source, tag `v1.0.0`, and the Linux archive. Release binaries are built locally and uploaded as release assets.
+- **Secrets:** none required at runtime. Publishing uses the existing GitHub connection/Vault token; no secrets enter the repository.
+
+## Risks and assumptions
+- Steam manifests do not always name the game executable. The scanner uses a documented scoring heuristic and the UI lets the player replace a wrong pick with **Change executable**.
+- Real store libraries are not present in this sandbox. Verification uses a temporary, clearly marked fixture library with real manifests and small executables; a real Windows/Linux game launch is not claimed.
+- Linux native-window builds need WebKitGTK development libraries on the build machine and at runtime. The portable server build and browser dashboard remain available if WebKitGTK is missing.
+- Assumed license: MIT (recommended earlier; no license answer was given). Assumed release name: `v1.0.0`, with Linux x86_64 artifacts only in this run.
+- Assumed default: launcher opens the native window when built with `native-window`, otherwise opens the default browser; `--no-window` and `--no-open` suppress this for tests and preview.
+
+## Phase 1: One-click import and direct launch
+Goal: a player can open Ruster, import installed games, and launch one directly from the Signal Deck dashboard.
+
+- [x] Rust crate builds with an embedded Signal Deck dashboard and loopback-only API.
+- [x] Steam, Epic, GOG/Heroic, and added-folder scanners produce one normalized library with exec-based overrides and hidden-game handling.
+- [x] Direct launcher starts the chosen executable without invoking any store client, tracks running games, and reports actionable errors.
+- [x] Dashboard covers loading, empty, error, success, search/filter/sort, import, launch, override, and remove flows at desktop and phone widths.
+- [x] Unit/integration tests pass for parsers, scanner, direct launch, override, and API validation.
+- [x] Idle resource use is measured on the release server; release archive, tag, push, and GitHub release are produced.
+
+Acceptance: the dashboard opens with zero games and a clear import path; importing a fixture library adds games; pressing Launch starts the game's executable directly and shows a success/running state; a failed or missing executable shows a clear error with a way to choose the executable.
+
+## Phase 2: First-class launcher coverage and installers
+Goal: every major storefront has one-tap discovery and players on Windows/macOS get native installers.
+
+- [ ] Add itch.io, EA App, Ubisoft Connect, Battle.net, Lutris, and Xbox/Game Pass discovery with fixtures.
+- [ ] Add Windows and macOS release builds, installer/signing pipeline, and native-window runtime checks on those platforms.
+- [ ] Add onboarding preview of detected stores before committing the import.
+
+Acceptance: each listed launcher is discovered without manual folder entry, and a signed installer launches a real game directly on Windows or macOS.
+
+## Phase 3: Launch depth and large libraries
+Goal: Ruster stays quick and correct for large multi-store libraries and advanced launch setups.
+
+- [ ] Virtualized game list, incremental rescan, duplicate-title handling, launch arguments and environment profiles.
+- [ ] Per-game launch presets (Proton version, runner arguments, working directory) and process exit history.
+- [ ] Automated resource-budget regression check in CI.
+
+Acceptance: a 5,000-game fixture imports and filters smoothly within the documented memory/CPU budget.

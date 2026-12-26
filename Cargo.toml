@@ -1,0 +1,26 @@
+[package]
+name = "ruster"
+version = "1.0.0"
+edition = "2021"
+rust-version = "1.92"
+description = "An open-source Rust game launcher that indexes installed games and starts them directly from disk."
+license = "MIT"
+repository = "https://github.com/veki34715-create/ruster"
+readme = "README.md"
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+wry = { version = "0.58", optional = true }
+tao = { version = "0.38", optional = true }
+
+[features]
+default = []
+native-window = ["dep:wry", "dep:tao"]
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+panic = "abort"
+strip = true

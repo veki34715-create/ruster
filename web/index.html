@@ -1,0 +1,375 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="color-scheme" content="light">
+  <meta name="theme-color" content="#F4F5F7">
+  <meta name="description" content="Ruster keeps every installed game in one fast, low-overhead index and launches executables straight from disk.">
+  <title>Ruster — Every installed game. One fast index.</title>
+  <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+  <link rel="preload" href="/assets/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+  <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+  <a class="skip-link" href="#main-content">Skip to library</a>
+
+  <svg class="icon-sprite" xmlns="http://www.w3.org/2000/svg" aria-hidden="true" focusable="false">
+    <symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="6.5"/><path d="m16 16 4.2 4.2"/></symbol>
+    <symbol id="i-import" viewBox="0 0 24 24"><path d="M12 4v10"/><path d="m8 10.5 4 4 4-4"/><path d="M5 15.5v3A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5v-3"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="m5 12.5 4.3 4.3L19 7"/></symbol>
+    <symbol id="i-check-small" viewBox="0 0 16 16"><path d="m3.5 8.5 3 3 6-7"/></symbol>
+    <symbol id="i-x" viewBox="0 0 24 24"><path d="m6 6 12 12M18 6 6 18"/></symbol>
+    <symbol id="i-folder" viewBox="0 0 24 24"><path d="M3.5 7.5A1.5 1.5 0 0 1 5 6h4l2 2.2h8A1.5 1.5 0 0 1 20.5 9.7v8.3a1.5 1.5 0 0 1-1.5 1.5H5a1.5 1.5 0 0 1-1.5-1.5v-10Z"/></symbol>
+    <symbol id="i-more" viewBox="0 0 24 24"><circle cx="5.5" cy="12" r="1.3" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.3" fill="currentColor" stroke="none"/><circle cx="18.5" cy="12" r="1.3" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l10.5-6.5L8 5.5Z" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-refresh" viewBox="0 0 24 24"><path d="M20 11a8 8 0 0 0-14.5-4.5L4 8"/><path d="M4 4v4h4"/><path d="M4 13a8 8 0 0 0 14.5 4.5L20 16"/><path d="M20 20v-4h-4"/></symbol>
+    <symbol id="i-warning" viewBox="0 0 24 24"><path d="M12 4.5 21 19H3L12 4.5Z"/><path d="M12 10v4.2"/><circle cx="12" cy="16.7" r=".6" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-info" viewBox="0 0 24 24"><circle cx="12" cy="12" r="8.5"/><path d="M12 11v5"/><circle cx="12" cy="8" r=".7" fill="currentColor" stroke="none"/></symbol>
+    <symbol id="i-trash" viewBox="0 0 24 24"><path d="M5 7h14"/><path d="M9 7V4.8h6V7"/><path d="m7 7 .8 12h8.4L17 7"/><path d="M10.2 11v4.5M13.8 11v4.5"/></symbol>
+    <symbol id="i-folder-open" viewBox="0 0 24 24"><path d="M3.5 8V6.5A1.5 1.5 0 0 1 5 5h4l2 2.2h7A1.5 1.5 0 0 1 19.5 8.7V10"/><path d="M4 19.5 6 10h15l-2 9.5H4Z"/></symbol>
+    <symbol id="i-chevron" viewBox="0 0 24 24"><path d="m7 9.5 5 5 5-5"/></symbol>
+    <symbol id="i-dot" viewBox="0 0 16 16"><circle cx="8" cy="8" r="4" fill="currentColor" stroke="none"/></symbol>
+  </svg>
+
+  <div class="app-shell" id="app-shell">
+    <aside class="rail" aria-label="Ruster sidebar">
+      <a class="brand" href="/" aria-label="Ruster home">
+        <span class="brand-mark" aria-hidden="true">
+          <svg viewBox="0 0 32 32" focusable="false"><path d="M9 8h8.6a6 6 0 0 1 2.1 11.6L23 26h-4.7l-2.6-5.6H13V26H9V8Zm4 3.6v5.2h4.3a2.6 2.6 0 0 0 0-5.2H13Z" fill="currentColor"/></svg>
+        </span>
+        <span class="brand-text">
+          <span class="brand-name">Ruster</span>
+          <span class="brand-tag">Game index</span>
+        </span>
+      </a>
+
+      <section class="rail-section" aria-labelledby="rail-library-label">
+        <p class="rail-label" id="rail-library-label">Library</p>
+        <nav class="filter-nav" id="filter-rail" aria-label="Filter by launcher"></nav>
+      </section>
+
+      <section class="rail-section sources-section" aria-labelledby="rail-sources-label">
+        <div class="rail-heading">
+          <p class="rail-label" id="rail-sources-label">Sources</p>
+          <span class="rail-count" id="source-count">0</span>
+        </div>
+        <ul class="source-list" id="source-list" aria-live="polite">
+          <li class="source-empty">Imported folders will appear here.</li>
+        </ul>
+      </section>
+
+      <div class="rail-foot">
+        <span class="on-device"><span class="status-dot" aria-hidden="true"></span>On-device</span>
+        <span class="rail-version" id="rail-version">v1.0.0</span>
+      </div>
+    </aside>
+
+    <div class="workspace">
+      <header class="topbar">
+        <a class="mobile-brand" href="/" aria-label="Ruster home">
+          <span class="brand-mark brand-mark-small" aria-hidden="true">
+            <svg viewBox="0 0 32 32" focusable="false"><path d="M9 8h8.6a6 6 0 0 1 2.1 11.6L23 26h-4.7l-2.6-5.6H13V26H9V8Zm4 3.6v5.2h4.3a2.6 2.6 0 0 0 0-5.2H13Z" fill="currentColor"/></svg>
+          </span>
+          <span class="brand-name">Ruster</span>
+        </a>
+
+        <label class="search-field" for="search-input">
+          <svg class="icon search-icon" aria-hidden="true"><use href="#i-search"></use></svg>
+          <input id="search-input" type="search" placeholder="Search games or folders" autocomplete="off" spellcheck="false" aria-label="Search games">
+          <kbd class="search-kbd" aria-hidden="true">/</kbd>
+        </label>
+
+        <div class="topbar-meta">
+          <span class="engine-chip" id="engine-chip"><span class="status-dot" aria-hidden="true"></span><span id="engine-chip-text">Engine starting</span></span>
+          <button type="button" class="button button-primary button-compact top-import" data-import-trigger>
+            <svg class="icon icon-small" aria-hidden="true"><use href="#i-import"></use></svg>
+            <span>Import libraries</span>
+          </button>
+        </div>
+      </header>
+
+      <main class="main" id="main-content" tabindex="-1">
+        <div class="banner" id="app-banner" role="alert" hidden>
+          <span class="banner-icon" aria-hidden="true"><svg class="icon"><use href="#i-warning"></use></svg></span>
+          <p id="app-banner-text"></p>
+          <button type="button" class="button button-quiet banner-dismiss" id="banner-dismiss">Dismiss</button>
+        </div>
+
+        <section class="hero" aria-labelledby="hero-title">
+          <div class="hero-copy">
+            <p class="eyebrow">LIBRARY CONTROL</p>
+            <h1 id="hero-title">Every installed game. <span class="hero-second">One fast index.</span></h1>
+            <p class="hero-body">Ruster scans launcher folders, normalizes titles and launches the executable straight from disk. No background services, no browser shell, no wasted motion.</p>
+            <div class="hero-actions">
+              <button type="button" class="button button-primary button-large" id="import-button" data-import-trigger>
+                <svg class="icon" aria-hidden="true"><use href="#i-import"></use></svg>
+                <span>Import libraries</span>
+              </button>
+              <span class="hero-note">One click. No account sign-in.</span>
+            </div>
+            <ul class="hero-points">
+              <li><span class="point-icon" aria-hidden="true"><svg class="icon"><use href="#i-check-small"></use></svg></span><span>Auto-detect Steam, Epic and GOG installs</span></li>
+              <li><span class="point-icon" aria-hidden="true"><svg class="icon"><use href="#i-check-small"></use></svg></span><span>Launch without waking the store client</span></li>
+              <li><span class="point-icon" aria-hidden="true"><svg class="icon"><use href="#i-check-small"></use></svg></span><span>Native Rust window with low memory use</span></li>
+            </ul>
+          </div>
+
+          <aside class="hero-meter" aria-label="Ruster engine footprint">
+            <div class="meter-head">
+              <span class="eyebrow">ENGINE FOOTPRINT</span>
+              <span class="meter-live"><span class="status-dot" aria-hidden="true"></span>LIVE</span>
+            </div>
+            <div class="meter-primary">
+              <span class="meter-label">Memory in use</span>
+              <span class="meter-value" id="stat-rss">—</span>
+              <span class="meter-sub" id="stat-rss-sub">Waiting for the engine</span>
+            </div>
+            <div class="meter-grid">
+              <div><span class="meter-label">CPU time</span><strong id="stat-cpu">—</strong></div>
+              <div><span class="meter-label">Uptime</span><strong id="stat-uptime">—</strong></div>
+              <div><span class="meter-label">Games indexed</span><strong id="stat-games">—</strong></div>
+              <div><span class="meter-label">Libraries</span><strong id="stat-libraries">—</strong></div>
+            </div>
+            <div class="meter-bars" aria-hidden="true">
+              <span style="height: 28%"></span><span style="height: 40%"></span><span style="height: 34%"></span><span style="height: 52%"></span><span style="height: 46%"></span><span style="height: 62%"></span><span style="height: 56%"></span><span style="height: 70%"></span><span style="height: 64%"></span><span style="height: 80%"></span><span style="height: 72%"></span><span style="height: 90%"></span><span class="meter-bar-hot" style="height: 100%"></span>
+            </div>
+            <p class="meter-foot">Ruster engine only. Game and window memory are not counted.</p>
+          </aside>
+        </section>
+
+        <section class="library" aria-labelledby="library-title">
+          <div class="library-head">
+            <div class="library-heading">
+              <h2 id="library-title">Library</h2>
+              <span class="count-label" id="library-count">Loading…</span>
+            </div>
+            <div class="library-tools">
+              <label class="sort-field" for="sort-select">
+                <span>Sort</span>
+                <span class="select-wrap">
+                  <select id="sort-select">
+                    <option value="name-asc">Name A–Z</option>
+                    <option value="name-desc">Name Z–A</option>
+                    <option value="size-desc">Largest first</option>
+                    <option value="store">Launcher</option>
+                  </select>
+                  <svg class="icon select-chevron" aria-hidden="true"><use href="#i-chevron"></use></svg>
+                </span>
+              </label>
+            </div>
+          </div>
+
+          <nav class="filter-nav filter-nav-mobile" id="filter-mobile" aria-label="Filter by launcher"></nav>
+
+          <div class="library-warnings" id="library-warnings" hidden></div>
+
+          <div class="library-region" id="library-region" aria-live="polite" aria-busy="true">
+            <div class="loading-state" id="loading-state" role="status">
+              <div class="loading-head">
+                <span class="spinner" aria-hidden="true"></span>
+                <div>
+                  <strong>Indexing your library…</strong>
+                  <span>Reading the local Ruster index. Nothing leaves this computer.</span>
+                </div>
+              </div>
+              <div class="skeleton-grid" aria-hidden="true">
+                <div class="skeleton-card"><span class="skeleton skeleton-tile"></span><div class="skeleton-lines"><span class="skeleton skeleton-title"></span><span class="skeleton skeleton-line"></span><span class="skeleton skeleton-line skeleton-line-short"></span></div></div>
+                <div class="skeleton-card"><span class="skeleton skeleton-tile"></span><div class="skeleton-lines"><span class="skeleton skeleton-title"></span><span class="skeleton skeleton-line"></span><span class="skeleton skeleton-line skeleton-line-short"></span></div></div>
+                <div class="skeleton-card"><span class="skeleton skeleton-tile"></span><div class="skeleton-lines"><span class="skeleton skeleton-title"></span><span class="skeleton skeleton-line"></span><span class="skeleton skeleton-line skeleton-line-short"></span></div></div>
+                <div class="skeleton-card"><span class="skeleton skeleton-tile"></span><div class="skeleton-lines"><span class="skeleton skeleton-title"></span><span class="skeleton skeleton-line"></span><span class="skeleton skeleton-line skeleton-line-short"></span></div></div>
+              </div>
+            </div>
+
+            <div class="state-error" id="state-error" role="alert" hidden>
+              <div class="state-error-icon" aria-hidden="true"><svg class="icon"><use href="#i-warning"></use></svg></div>
+              <h3>Ruster couldn't load your index.</h3>
+              <p id="state-error-text">The local engine did not answer. Check that Ruster is still running, then try again.</p>
+              <button type="button" class="button button-primary" id="state-retry-button">
+                <svg class="icon icon-small" aria-hidden="true"><use href="#i-refresh"></use></svg>
+                <span>Try again</span>
+              </button>
+            </div>
+
+            <div class="empty-state" id="empty-state" hidden>
+              <div class="empty-art" aria-hidden="true">
+                <svg viewBox="0 0 240 170" focusable="false">
+                  <rect x="24" y="30" width="192" height="118" rx="12" fill="#FFFFFF" stroke="#DDE2EA" stroke-width="1.5"/>
+                  <rect x="38" y="44" width="38" height="38" rx="8" fill="#1F6FEB"/>
+                  <path d="M51 63h12M57 57v12" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round"/>
+                  <rect x="88" y="48" width="82" height="8" rx="4" fill="#14171C" opacity=".82"/>
+                  <rect x="88" y="64" width="54" height="6" rx="3" fill="#C9D1DD"/>
+                  <path d="M38 96h164" stroke="#E6EAF0" stroke-width="1.5"/>
+                  <rect x="38" y="108" width="28" height="28" rx="6" fill="#EEF1F5" stroke="#DDE2EA"/>
+                  <path d="M48 122h8M52 118v8" stroke="#8A94A3" stroke-width="1.6" stroke-linecap="round"/>
+                  <rect x="76" y="112" width="70" height="6" rx="3" fill="#14171C" opacity=".24"/>
+                  <rect x="76" y="124" width="44" height="5" rx="2.5" fill="#DDE2EA"/>
+                  <rect x="166" y="111" width="36" height="18" rx="5" fill="#EAF2FF" stroke="#B9D3FF"/>
+                  <path d="m177 117 4 5 6-8" fill="none" stroke="#1859C4" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+                  <rect x="164" y="17" width="58" height="26" rx="7" fill="#FFFFFF" stroke="#DDE2EA"/>
+                  <circle cx="176" cy="30" r="4" fill="#1B7F4B"/>
+                  <rect x="186" y="26" width="26" height="7" rx="3.5" fill="#DDE2EA"/>
+                  <circle cx="30" cy="142" r="3" fill="#1F6FEB" opacity=".35"/>
+                  <circle cx="216" cy="76" r="4" fill="#1F6FEB" opacity=".18"/>
+                  <path d="M208 148h10M213 143v10" stroke="#1F6FEB" stroke-width="1.8" stroke-linecap="round" opacity=".45"/>
+                </svg>
+              </div>
+              <div class="empty-copy">
+                <p class="eyebrow">START HERE</p>
+                <h3 id="empty-title">Your library is ready for its first import.</h3>
+                <p class="empty-body" id="empty-copy">Press Import libraries and Ruster will look through the usual Steam, Epic Games and GOG folders on this computer. No account, no sign-in, no downloads.</p>
+                <div class="empty-actions">
+                  <button type="button" class="button button-primary" id="empty-import-button" data-import-trigger>
+                    <svg class="icon icon-small" aria-hidden="true"><use href="#i-import"></use></svg>
+                    <span>Import libraries</span>
+                  </button>
+                  <button type="button" class="button button-secondary" id="empty-add-button">
+                    <svg class="icon icon-small" aria-hidden="true"><use href="#i-folder"></use></svg>
+                    <span>Add a game folder</span>
+                  </button>
+                </div>
+                <p class="empty-stores"><span class="empty-stores-label">Scans</span><span>Steam</span><i aria-hidden="true"></i><span>Epic Games</span><i aria-hidden="true"></i><span>GOG via Heroic</span><i aria-hidden="true"></i><span>Any folder</span></p>
+              </div>
+            </div>
+
+            <div class="no-results" id="no-results" hidden>
+              <div class="no-results-icon" aria-hidden="true"><svg class="icon"><use href="#i-search"></use></svg></div>
+              <h3>No games match that view.</h3>
+              <p id="no-results-copy">Try a different name or clear the launcher filter.</p>
+              <button type="button" class="button button-secondary" id="clear-filters-button">Clear filters</button>
+            </div>
+
+            <div class="game-grid" id="game-grid" hidden></div>
+          </div>
+        </section>
+      </main>
+
+      <footer class="app-footer">
+        <span>Ruster <span id="footer-version">v1.0.0</span></span>
+        <span>Games launch directly from your install folders. Store clients stay closed.</span>
+      </footer>
+    </div>
+  </div>
+
+  <dialog class="dialog" id="import-dialog" aria-labelledby="import-dialog-title">
+    <div class="dialog-card">
+      <header class="dialog-head">
+        <div>
+          <p class="eyebrow">LIBRARY IMPORT</p>
+          <h2 id="import-dialog-title">Import libraries</h2>
+        </div>
+        <button type="button" class="icon-button" id="import-close-button" aria-label="Close import dialog">
+          <svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg>
+        </button>
+      </header>
+      <div class="dialog-body">
+        <div class="import-result" id="import-result" aria-live="polite"></div>
+        <section class="folder-add" aria-labelledby="folder-add-title">
+          <div class="section-rule"><span class="field-label" id="folder-add-title">Add a folder</span></div>
+          <p class="field-help" id="folder-help">Pick the folder that holds your game folders, or one game's folder. Ruster checks it in place for launchable games.</p>
+          <form class="folder-form" id="folder-form" novalidate>
+            <label class="sr-only" for="folder-input">Game folder path</label>
+            <div class="input-wrap">
+              <svg class="icon input-icon" aria-hidden="true"><use href="#i-folder"></use></svg>
+              <input id="folder-input" name="path" type="text" placeholder="/home/you/Games or C:\Games" autocomplete="off" spellcheck="false" aria-describedby="folder-help folder-error">
+            </div>
+            <button type="submit" class="button button-secondary" id="add-folder-button">
+              <span>Add folder</span>
+            </button>
+          </form>
+          <p class="field-error" id="folder-error" role="alert" hidden></p>
+        </section>
+      </div>
+      <footer class="dialog-foot">
+        <p class="foot-note">Nothing is downloaded. Existing install folders are read where they are.</p>
+        <button type="button" class="button button-primary" id="import-done-button">Done</button>
+      </footer>
+    </div>
+  </dialog>
+
+  <dialog class="dialog" id="game-dialog" aria-labelledby="game-dialog-title">
+    <div class="dialog-card">
+      <header class="dialog-head">
+        <div class="game-dialog-heading">
+          <p class="eyebrow" id="game-dialog-eyebrow">GAME FILE</p>
+          <h2 id="game-dialog-title">Game details</h2>
+        </div>
+        <button type="button" class="icon-button" id="game-close-button" aria-label="Close game details">
+          <svg class="icon" aria-hidden="true"><use href="#i-x"></use></svg>
+        </button>
+      </header>
+      <div class="dialog-body">
+        <dl class="detail-grid">
+          <div class="detail-row"><dt>Launcher</dt><dd id="game-detail-store"></dd></div>
+          <div class="detail-row"><dt>Install folder</dt><dd class="path-value" id="game-detail-install"></dd></div>
+          <div class="detail-row"><dt>Executable</dt><dd class="path-value" id="game-detail-exe"></dd></div>
+          <div class="detail-row"><dt>Launch mode</dt><dd id="game-detail-mode"></dd></div>
+          <div class="detail-row"><dt>Size on disk</dt><dd id="game-detail-size"></dd></div>
+        </dl>
+
+        <div class="detail-launch-row">
+          <button type="button" class="button button-primary" id="game-launch-button">
+            <svg class="icon icon-small" aria-hidden="true"><use href="#i-play"></use></svg>
+            <span id="game-launch-label">Launch</span>
+          </button>
+          <div class="detail-launch-copy">
+            <span class="status-pill" id="game-detail-status">Not running</span>
+            <p id="game-launch-note">Starts the executable directly from its install folder. No store client is opened.</p>
+          </div>
+        </div>
+
+        <section class="detail-section" aria-labelledby="override-title">
+          <h3 id="override-title">Change executable</h3>
+          <p class="field-help" id="override-help">If Ruster picked the wrong file, paste another executable from inside this game's install folder.</p>
+          <form class="override-form" id="override-form" novalidate>
+            <label class="sr-only" for="override-input">Full path to the game's executable</label>
+            <div class="input-wrap">
+              <svg class="icon input-icon" aria-hidden="true"><use href="#i-folder-open"></use></svg>
+              <input id="override-input" type="text" placeholder="Full path to the game's executable" autocomplete="off" spellcheck="false" aria-describedby="override-help override-error">
+            </div>
+            <button type="submit" class="button button-secondary" id="override-button">Update executable</button>
+          </form>
+          <p class="field-error" id="override-error" role="alert" hidden></p>
+          <p class="field-success" id="override-success" role="status" hidden></p>
+        </section>
+
+        <section class="detail-section danger-section" aria-labelledby="remove-title">
+          <div class="danger-copy">
+            <h3 id="remove-title">Remove from index</h3>
+            <p class="field-help">Hides this entry from Ruster. Files on disk are never deleted.</p>
+          </div>
+          <button type="button" class="button button-quiet-danger" id="remove-button">
+            <svg class="icon icon-small" aria-hidden="true"><use href="#i-trash"></use></svg>
+            <span>Remove from index</span>
+          </button>
+          <div class="remove-confirm" id="remove-confirm" hidden>
+            <span class="remove-confirm-text">Remove <strong id="remove-confirm-title"></strong> from the index?</span>
+            <div class="remove-confirm-actions">
+              <button type="button" class="button button-secondary button-compact" id="remove-keep-button">Keep</button>
+              <button type="button" class="button button-danger button-compact" id="remove-confirm-button">Remove</button>
+            </div>
+          </div>
+          <p class="field-error" id="remove-error" role="alert" hidden></p>
+        </section>
+      </div>
+      <footer class="dialog-foot">
+        <p class="foot-note" id="game-foot-note"></p>
+        <button type="button" class="button button-secondary" id="game-done-button">Close</button>
+      </footer>
+    </div>
+  </dialog>
+
+  <div class="toast-region" aria-live="polite" aria-atomic="true">
+    <div class="toast" id="toast" role="status" hidden>
+      <span class="toast-icon" id="toast-icon" aria-hidden="true"></span>
+      <span class="toast-text" id="toast-text"></span>
+    </div>
+  </div>
+
+  <noscript>
+    <div class="noscript-note">Ruster needs JavaScript enabled in its local window or browser to show the dashboard.</div>
+  </noscript>
+
+  <script src="/app.js" defer></script>
+</body>
+</html>
